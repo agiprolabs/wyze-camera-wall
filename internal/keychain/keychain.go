@@ -47,7 +47,28 @@ func isKnown(account string) bool {
 	return false
 }
 
+// Has reports whether a secret exists WITHOUT decrypting it.
+//
+// This distinction is load-bearing. Looking up attributes does not touch the
+// encrypted value, so it never triggers a Keychain authorization prompt.
+// Adding -w decrypts, and decryption is what prompts.
+//
+// Everything on a polling path must use Has, never Get: the dashboard refreshes
+// status every few seconds, so one decrypt per field per poll becomes an
+// unclosable stream of system dialogs.
+func Has(account string) bool {
+	if !isKnown(account) {
+		return false
+	}
+	// No -w: attributes only, no decryption, no prompt.
+	return exec.Command("security", "find-generic-password",
+		"-s", Service, "-a", account).Run() == nil
+}
+
 // Get returns the stored secret, or "" when the item does not exist.
+//
+// This DECRYPTS, so call it only when the value is actually needed — handing
+// credentials to the bridge at launch. Never on a poll, never to render UI.
 //
 // Callers must never log, echo, or return the result over HTTP. The API layer
 // reports presence only — see Presence.
@@ -85,7 +106,20 @@ func Set(account, value string) error {
 		"-s", Service,
 		"-a", account,
 		"-w", value,
-		"-T", "", // no application is pre-trusted to read it without prompting
+		// -A lets any process running as this user read the value without an
+		// authorization prompt. That is a real weakening of the default, and it
+		// is deliberate: the appliance reads these at boot with no logged-in
+		// GUI able to answer a dialog, so ANY prompt on the read path means the
+		// wall never starts after a power cut. A prompt here is not a security
+		// control, it is a hang.
+		//
+		// The compensating controls are unchanged: the item lives in the user's
+		// login keychain, encrypted at rest, on a single-user dedicated
+		// appliance account (PRD V4 §10.1).
+		//
+		// Do NOT pass -T "": that builds an ACL trusting no application at all,
+		// so every decrypt prompts forever.
+		"-A",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("store %s: %s", account, strings.TrimSpace(string(out)))
@@ -120,8 +154,7 @@ func DeleteAll() error {
 func Presence() map[string]bool {
 	p := make(map[string]bool, len(Known))
 	for _, k := range Known {
-		v, _ := Get(k)
-		p[k] = v != ""
+		p[k] = Has(k) // attribute-only: never decrypts, never prompts
 	}
 	return p
 }
@@ -130,7 +163,7 @@ func Presence() map[string]bool {
 func MissingRequired() []string {
 	var missing []string
 	for _, k := range Required {
-		if v, _ := Get(k); v == "" {
+		if !Has(k) { // attribute-only: never decrypts, never prompts
 			missing = append(missing, k)
 		}
 	}
