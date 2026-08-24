@@ -101,8 +101,19 @@ func Set(account, value string) error {
 	if value == "" {
 		return Delete(account)
 	}
+	// Delete-then-create, never `-U`.
+	//
+	// `add-generic-password -U -A` on an EXISTING item is an access-control
+	// change, and macOS gates that behind a "security wants to change access
+	// permissions" dialog every single time. Creating a fresh item with -A is
+	// silent, and so is deleting one. Verified empirically.
+	//
+	// There is no data-loss window: the replacement value is already in hand,
+	// and a failed create is reported to the caller.
+	_ = exec.Command("security", "delete-generic-password",
+		"-s", Service, "-a", account).Run()
+
 	cmd := exec.Command("security", "add-generic-password",
-		"-U", // update in place if it already exists
 		"-s", Service,
 		"-a", account,
 		"-w", value,
