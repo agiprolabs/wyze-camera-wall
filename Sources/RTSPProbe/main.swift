@@ -4,7 +4,7 @@
 // the tool to reach for when a tile is dark and you need to know whether the
 // problem is the stream or the app.
 //
-//   rtsp-probe rtsp://127.0.0.1:8554/midtown_register [seconds]
+//   rtsp-probe rtsp://127.0.0.1:8554/front_door [seconds]
 
 import Foundation
 import CoreMedia

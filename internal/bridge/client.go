@@ -115,7 +115,7 @@ func indexOf(s, sub string) int {
 // and the obvious guesses (product_model, connected, status) are all wrong.
 // The normalized appliance-facing model lives in internal/cameras.
 type Camera struct {
-	Name        string `json:"name"`     // stream name, e.g. "midtown_kitchen"
+	Name        string `json:"name"`     // stream name, e.g. "front_door"
 	NickName    string `json:"nickname"` // display name from the Wyze app
 	MAC         string `json:"mac"`
 	Model       string `json:"model"`      // e.g. "HL_PAN3"

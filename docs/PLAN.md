@@ -10,7 +10,7 @@ This machine **is** the reference platform, so development and the appliance tar
 Apple M4 · arm64
 macOS 26.1 (25B78)          — PRD targets 26.5+; dev on 26.1, re-verify before production
 Swift 6.2.1                 — CommandLineTools
-LAN 192.168.40.11 (en0)
+LAN <host LAN address> (en0)
 ffmpeg + ffplay             — /opt/homebrew/bin, used for Gate 4 verification
 ```
 

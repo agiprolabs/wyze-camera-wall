@@ -31,3 +31,4 @@ web/dist/
 
 # Local, site-specific inventory (contains real camera names and IPs)
 docs/CAMERAS.local.md
+.playwright-mcp/
