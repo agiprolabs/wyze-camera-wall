@@ -19,7 +19,8 @@ ffmpeg + ffplay             — /opt/homebrew/bin, used for Gate 4 verification
 | Need | Status | Action |
 |---|---|---|
 | Go 1.26.4+ | missing | `brew install go` |
-| Xcode | **absent** — CommandLineTools only | Build with **SwiftPM**, not `xcodebuild`. See below. |
+| Xcode | absent — CommandLineTools only | Build with **SwiftPM**, not `xcodebuild`. See below. |
+| Swift stdlib usable | ✅ **fixed** | CLT shipped a duplicate `SwiftBridging` modulemap (stale 2023 `module.modulemap` beside the current `bridging.modulemap`), breaking every `import AppKit`/`Foundation`. Stale file removed; backup at `~/module.modulemap.bak`. Verified: AppKit + AVFoundation + VideoToolbox compile, 79s failing → 12s passing. |
 | Developer ID cert | assume absent | Ad-hoc sign for dev (V4 §3.2 permits it; record the choice) |
 
 **SwiftPM instead of Xcode.** CommandLineTools ships the macOS SDK with AppKit, SwiftUI, AVFoundation and VideoToolbox, so `swift build` can produce the GUI executable. The `.app` bundle is assembled by a script — `Info.plist` plus the `Contents/` tree — rather than by Xcode. This keeps the whole build reproducible from the command line, which the appliance install wants anyway. Revisit only if something needs a real Xcode project (it shouldn't).
@@ -130,7 +131,11 @@ Phase 1 needs nothing from anyone and de-risks the single biggest unknown: wheth
 
 ## Open items
 
-- **Wyze credentials** — blocks Phase 2 onward. Everything in Phase 1 proceeds without them.
+- **Wyze credentials** — blocks Phase 2 onward. The account uses Google Sign-In,
+  which the bridge cannot use. `docs/CREDENTIALS.md` has the conversion path:
+  forgot-password on the same address, then **authenticator-app** 2FA so the
+  TOTP secret can be captured. Phases 4–6 proceed without credentials via the
+  synthetic fixture.
 - **Camera inventory unknown** — model mix determines transport families (V4 §5.2), whether `gwell-proxy` and ffmpeg are needed at all (V4 §3.3), and which cameras survive an internet outage.
 - **macOS 26.1 vs 26.5+** — developing below the PRD's floor; re-verify before production.
 - **No Developer ID** — ad-hoc signing for dev; notarization deferred (V4 §3.2).
