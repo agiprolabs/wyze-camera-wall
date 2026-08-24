@@ -119,6 +119,43 @@ GWELL_ENABLED=true but no OG-style Gwell cameras discovered; skipping gwell-prox
 So bundling `gwell-proxy` is harmless when unused, and the ffmpeg requirement
 it carries only bites if such a camera actually exists.
 
+## 8. go2rtc assigns interleaved RTSP channels, and ignores your request
+
+An RTSP client does **not** choose its interleaved channels. go2rtc allocates
+them by track index and returns the assignment in the SETUP response:
+
+```text
+C: Transport: RTP/AVP/TCP;unicast;interleaved=0-1     <- what we asked for
+S: Transport: RTP/AVP/TCP;unicast;interleaved=2-3     <- what we got
+```
+
+Wyze streams carry audio as track 0 and video as track 1, so **video arrives on
+channel 2**. A client that assumes channel 0 reads the audio channel, decodes
+nothing, and reports a perfectly healthy session — RTSP connects, PLAY
+succeeds, the state machine says "streaming", and the tile stays black forever.
+
+Always parse `interleaved=` from the SETUP response and filter on that channel.
+
+This is also a warning about synthetic fixtures: `scripts/dev-testcam.sh`
+generates video-only streams, so video lands on channel 0 and the bug is
+invisible. It only appeared against a real camera. Fixtures that are simpler
+than production hide production's bugs — the test camera now exists alongside
+real-camera testing, not instead of it.
+
+## 9. Wyze streams renegotiate resolution mid-stream
+
+A real camera opened at 640×360 and switched to 1920×1080 a moment later:
+
+```text
+[format] 640x360
+[format] 1920x1080
+```
+
+So the format description cannot be built once from SDP `sprop-parameter-sets`
+and kept forever. In-band SPS/PPS on keyframes must be honoured and the format
+description rebuilt when a parameter set actually changes — but only then, or a
+camera that repeats SPS/PPS every keyframe (most do) churns the decoder.
+
 ## Open, pending credentials
 
 - TOTP unattended login (PRD V4 §4.1) — unverified until a 2FA account is wired up.
