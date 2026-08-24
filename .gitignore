@@ -28,3 +28,6 @@ DerivedData/
 cmd/camerawall-config/dist/
 web/node_modules/
 web/dist/
+
+# Local, site-specific inventory (contains real camera names and IPs)
+docs/CAMERAS.local.md
