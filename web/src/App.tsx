@@ -135,8 +135,10 @@ function Credentials({ status, onSaved }: { status: SystemStatus | null; onSaved
             />
             {f.key === 'WYZE_TOTP_KEY' && (
               <small className="hint">
-                Only if the account has 2FA. This is the long secret behind the QR code,
-                not a 6-digit code — it is what lets the wall sign in unattended after a reboot.
+                The long base32 secret revealed when pairing an <strong>authenticator app</strong>,
+                not a 6-digit code. It is what lets the wall sign in unattended after a reboot.
+                SMS and email 2FA cannot be automated — they will pass setup and then fail
+                every power cut. Signing in with Google? See <code>docs/CREDENTIALS.md</code>.
               </small>
             )}
           </label>
