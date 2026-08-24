@@ -17,3 +17,9 @@ build/
 
 # macOS
 .DS_Store
+
+# Build artifacts — helpers are built by scripts/build-helpers.sh, never committed
+.build/
+*.app/
+DerivedData/
+.swiftpm/
