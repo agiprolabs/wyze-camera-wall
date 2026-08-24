@@ -53,6 +53,15 @@ type Camera struct {
 	Aspect         string    `json:"aspect"` // "cover" | "contain"
 	Audio          bool      `json:"audio"`
 
+	// Site says whether this camera shares a LAN with this appliance. Remote
+	// cameras belong to another site's appliance and are not faults.
+	Site  Site   `json:"site"`
+	CamIP string `json:"camIp,omitempty"`
+
+	// Chronic marks a camera parked behind a long backoff. Distinct from
+	// "connecting", which it otherwise looks exactly like.
+	Chronic bool `json:"chronic"`
+
 	// RTSPPath is the loopback stream the display app consumes. Populated at
 	// read time, never persisted — it is derived from StreamName.
 	RTSPPath string `json:"rtspPath,omitempty"`
@@ -146,15 +155,20 @@ func (s *Store) Update(id string, apply func(*Settings)) error {
 	return s.save()
 }
 
-func (s *Store) settingsFor(id string, fallbackName string, order int) Settings {
+// settingsFor returns the persisted settings for a camera and whether the
+// operator has ever configured it. That second value matters: it separates
+// "explicitly disabled" from "never seen", which is what lets a remote camera
+// default to hidden without overriding a deliberate choice.
+//
+// Unconfigured cameras default to enabled, so a fresh install shows everything
+// it can stream rather than an empty wall.
+func (s *Store) settingsFor(id string, fallbackName string, order int) (Settings, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if c, ok := s.byID[id]; ok {
-		return c
+		return c, true
 	}
-	// Unconfigured cameras default to enabled, so a fresh install shows every
-	// discovered camera rather than an empty wall.
-	return Settings{ID: id, Name: fallbackName, Enabled: true, Order: order, Aspect: "cover"}
+	return Settings{ID: id, Name: fallbackName, Enabled: true, Order: order, Aspect: "cover"}, false
 }
 
 // BridgeCamera is the subset of bridge state needed to build a Camera.
@@ -163,8 +177,9 @@ type BridgeCamera struct {
 	Nickname   string
 	MAC        string
 	Model      string
-	Connected  bool
-	Status     string
+	Status     string // bridge state: offline|discovering|connecting|streaming|error
+	ErrorCount int
+	IP         string
 }
 
 // TransportFor classifies a camera by model.
@@ -194,6 +209,7 @@ func TransportFor(model string) Transport {
 // Merge joins persisted settings with live bridge state into the normalized
 // model the API and the wall consume.
 func (s *Store) Merge(live []BridgeCamera) []Camera {
+	nets := localNets() // resolved once per call, not per camera
 	out := make([]Camera, 0, len(live))
 	for i, b := range live {
 		id := b.MAC
@@ -204,16 +220,28 @@ func (s *Store) Merge(live []BridgeCamera) []Camera {
 		if name == "" {
 			name = b.StreamName
 		}
-		set := s.settingsFor(id, name, i)
+		site := ClassifySite(b.IP, nets)
+
+		set, configured := s.settingsFor(id, name, i)
 		if set.Name == "" {
 			set.Name = name
 		}
+		// A camera at another site defaults to hidden, so a fresh install at
+		// either location shows only what it can actually stream. An explicit
+		// operator choice always wins — someone who later adds a VPN can turn
+		// a remote camera on and keep it on.
+		if !configured && site == SiteRemote {
+			set.Enabled = false
+		}
 
+		// Map the bridge's five states onto the three the wall renders.
+		// "discovering" is folded into connecting: for TUTK it is a genuine
+		// multi-second phase, and it is progress, not failure.
 		status := StatusOffline
-		switch {
-		case b.Connected:
+		switch b.Status {
+		case "streaming":
 			status = StatusOnline
-		case b.Status == "connecting", b.Status == "connected":
+		case "connecting", "discovering":
 			status = StatusConnecting
 		}
 
@@ -229,6 +257,9 @@ func (s *Store) Merge(live []BridgeCamera) []Camera {
 			Order:          set.Order,
 			Aspect:         set.Aspect,
 			Audio:          set.Audio,
+			Site:           site,
+			CamIP:          b.IP,
+			Chronic:        b.ErrorCount >= 10,
 			RTSPPath:       "rtsp://127.0.0.1:8554/" + b.StreamName,
 		})
 	}

@@ -229,7 +229,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if cams, err := s.bridge.Cameras(ctx); err == nil {
 		resp.CameraCount = len(cams)
 		for _, c := range cams {
-			if c.Connected {
+			if c.Streaming() {
 				resp.OnlineCount++
 			}
 		}
@@ -304,7 +304,7 @@ func (s *server) handleCamerasGet(w http.ResponseWriter, r *http.Request) {
 	for _, c := range live {
 		bc = append(bc, cameras.BridgeCamera{
 			StreamName: c.Name, Nickname: c.NickName, MAC: c.MAC,
-			Model: c.Model, Connected: c.Connected, Status: c.Status,
+			Model: c.Model, Status: c.State, ErrorCount: c.ErrorCount, IP: c.IP,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

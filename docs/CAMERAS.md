@@ -34,9 +34,15 @@ address that does not exist on this network. After ~35 s it gives up:
 ```
 
 This is not a credential, firmware, or bridge problem. All four cameras
-authenticate, are discovered, and are reported "connected successfully" — that
-status reflects the **Wyze cloud** session, not a media path. Only the two
-cameras physically reachable on this LAN actually stream.
+authenticate and are discovered normally.
+
+**The bridge cannot tell you which ones actually work.** All four report
+`state: "streaming"` on `/api/cameras`, including the two whose RTSP producers
+are failing with `discovery timeout` at that same moment. That state tracks the
+Wyze *cloud* session, not whether bytes can reach us — so it is unusable as a
+liveness signal, and the wall must derive liveness from its own decoded-frame
+progress instead (PRD V4 §9.2). The bridge's view is still useful for
+*explaining* a dark tile, just not for detecting one.
 
 ### Correction to PRD V4 §5
 

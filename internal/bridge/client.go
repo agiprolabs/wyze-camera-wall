@@ -111,17 +111,56 @@ func indexOf(s, sub string) int {
 }
 
 // Camera is the bridge's view of a camera. Field names follow the bridge's
-// JSON; the normalized appliance-facing model lives in internal/cameras.
+// actual JSON, verified against a live bridge — there is no published schema,
+// and the obvious guesses (product_model, connected, status) are all wrong.
+// The normalized appliance-facing model lives in internal/cameras.
 type Camera struct {
-	Name      string `json:"name"`
-	NickName  string `json:"nickname"`
-	MAC       string `json:"mac"`
-	Model     string `json:"product_model"`
-	Connected bool   `json:"connected"`
-	Enabled   bool   `json:"enabled"`
-	Status    string `json:"status"`
-	IP        string `json:"ip"`
+	Name        string `json:"name"`     // stream name, e.g. "midtown_kitchen"
+	NickName    string `json:"nickname"` // display name from the Wyze app
+	MAC         string `json:"mac"`
+	Model       string `json:"model"`      // e.g. "HL_PAN3"
+	ModelName   string `json:"model_name"` // e.g. "Pan V3"
+	IP          string `json:"ip"`         // the camera's IP on ITS OWN LAN
+	State       string `json:"state"`
+	ErrorCount  int    `json:"error_count"`
+	Quality     string `json:"quality"`
+	Audio       bool   `json:"audio"`
+	Record      bool   `json:"record"`
+	FWVersion   string `json:"fw_version"`
+	LastSeen    string `json:"last_seen"`
+	ConnectedAt string `json:"connected_at"`
 }
+
+// Bridge camera states, from internal/camera.State upstream.
+const (
+	StateOffline     = "offline"
+	StateDiscovering = "discovering"
+	StateConnecting  = "connecting"
+	StateStreaming   = "streaming"
+	StateError       = "error"
+)
+
+// Streaming reports the bridge's belief that a camera is up.
+//
+// NECESSARY BUT NOT SUFFICIENT — do not treat this as liveness. Verified
+// against a live bridge: all four cameras report state "streaming", including
+// two at a different physical site whose media path does not exist and whose
+// RTSP producers fail with "discovery timeout". The state tracks the Wyze
+// cloud session, not whether bytes can reach us.
+//
+// The authority on liveness is the wall's own decoded-frame progress
+// (PRD V4 §9.2). This value is useful for explaining *why* a tile is dark —
+// "the bridge also thinks this is down" versus "the bridge thinks it is fine,
+// so the problem is between us and the camera" — and for nothing more.
+func (c *Camera) Streaming() bool { return c.State == StateStreaming }
+
+// Chronic reports whether a camera is stuck in the long-backoff state.
+//
+// Upstream backs off min(5s * 2^errorCount, 5min), so a camera with a high
+// error count may sit idle for minutes between attempts. On a wall that looks
+// identical to a camera reconnecting normally and means something quite
+// different, so it is surfaced separately (PRD V4 §9.1).
+func (c *Camera) Chronic() bool { return c.ErrorCount >= 10 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
