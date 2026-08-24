@@ -26,22 +26,34 @@ ffmpeg + ffplay             — /opt/homebrew/bin, used for Gate 4 verification
 
 ---
 
-## Phase 1 — Native helpers (V4 Gate 2)
+## Phase 1 — Native helpers (V4 Gate 2) ✅ DONE
 
 **No credentials required.** Fully executable now.
 
-- [ ] Install Go
-- [ ] `scripts/build-helpers.sh`:
-  - [ ] Clone `IDisposable/docker-wyze-bridge` at a **pinned tag** (v4.5.0) into `.build/upstream/`
-  - [ ] Parse `GO2RTC_VERSION` out of `docker/Dockerfile` — never hardcode (V4 §3.1)
-  - [ ] Download `go2rtc_mac_arm64` + `video-rtc.js` at that exact version
-  - [ ] `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build` → `wyze-bridge`, `gwell-proxy`
-  - [ ] `lipo -archs` on all three; **fail on `x86_64`**
-  - [ ] Ad-hoc codesign
-  - [ ] Emit `build-provenance.json` (bridge tag, go2rtc version, checksums)
-- [ ] Launch `wyze-bridge` with no credentials; confirm it boots and serves `/api/health` with an `auth` issue
+- [x] Install Go (1.27.0)
+- [x] `scripts/build-helpers.sh`:
+  - [x] Clone `IDisposable/docker-wyze-bridge` at a **pinned tag** (v4.5.0) into `.build/upstream/`
+  - [x] Parse `GO2RTC_VERSION` out of `docker/Dockerfile` — never hardcode (V4 §3.1)
+  - [x] Download `go2rtc_mac_arm64` + `video-rtc.js` at that exact version
+  - [x] `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build` → `wyze-bridge`, `gwell-proxy`
+  - [x] `lipo -archs` on all three; **fail on `x86_64`**
+  - [x] Ad-hoc codesign
+  - [x] Emit `build-provenance.json` (bridge tag, go2rtc version, checksums)
+- [x] Launch `wyze-bridge` with no credentials; confirms boot + `wyzeapi/auth` on `/api/health`
 
-**Exit:** three native arm64 binaries that run, and a bridge that reports its own failure correctly.
+**Exit:** ✅ three native arm64 binaries that run, and a bridge that reports its
+own failure correctly. Findings in `docs/NATIVE-PORT-NOTES.md`.
+
+### Phase 1b — synthetic camera fixture ✅ DONE
+
+`scripts/dev-testcam.sh N` serves N test patterns as H.264 over RTSP from a
+standalone go2rtc on a separate port range (18554/18888/11984), hardware-encoded
+with `h264_videotoolbox`.
+
+**This unblocks Phases 4–6 without Wyze credentials** — the app, the RTSP
+client and the grid can all be built and tested against synthetic tiles, and
+real cameras simply appear alongside them later. Verified: 4 concurrent
+1280x720@30 H.264 streams.
 
 The no-credentials boot is a real test, not a formality — V4 §4.3 requires `auth` to surface distinctly, and this is the cheapest way to confirm the bridge does raise it.
 
