@@ -23,3 +23,8 @@ build/
 *.app/
 DerivedData/
 .swiftpm/
+
+# Dashboard build output (embedded into the Go binary at build time)
+cmd/camerawall-config/dist/
+web/node_modules/
+web/dist/
