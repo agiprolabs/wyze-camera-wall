@@ -19,6 +19,11 @@ final class WallViewController: NSViewController {
     private let config = WallConfigClient()
     private var refreshTimer: Timer?
     private var fullscreenTimer: Timer?
+    /// Display chosen during setup. Published so the window can follow it.
+    private(set) var chosenDisplayID: UInt32 = 0
+    /// Columns in the current layout, for arrow-key navigation.
+    private var gridColumns = 1
+    var onDisplayChange: ((UInt32) -> Void)?
 
     /// Seconds before a fullscreen tile returns to the grid. 0 disables.
     private let fullscreenTimeout: TimeInterval = 30
@@ -55,8 +60,14 @@ final class WallViewController: NSViewController {
 
     private func loadCameras() async {
         do {
-            let cameras = try await config.cameras()
-            await MainActor.run { self.apply(cameras) }
+            let state = try await config.wall()
+            await MainActor.run {
+                if state.displayID != self.chosenDisplayID {
+                    self.chosenDisplayID = state.displayID
+                    self.onDisplayChange?(state.displayID)
+                }
+                self.apply(state.cameras)
+            }
         } catch {
             await MainActor.run {
                 // The service being down is a normal startup state, not an
@@ -81,7 +92,9 @@ final class WallViewController: NSViewController {
 
         statusLabel.isHidden = !tiles.isEmpty
         if tiles.isEmpty {
-            statusLabel.stringValue = "No cameras enabled for this location"
+            // Distinguish "setup unfinished" from "cameras all disabled": they
+            // need different things from whoever is standing in front of it.
+            statusLabel.stringValue = "No cameras selected — finish setup at http://127.0.0.1:5081"
         }
         focusedIndex = min(focusedIndex, max(0, tiles.count - 1))
         fullscreenIndex = nil
@@ -109,21 +122,29 @@ final class WallViewController: NSViewController {
             return
         }
 
-        let (columns, rows) = GridLayout.dimensions(for: tiles.count)
-        let cellWidth = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
-        let cellHeight = (bounds.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
+        let grid = GridLayout.layout(count: tiles.count, in: bounds, gap: gap)
+        gridColumns = grid.columns
 
         for (index, tile) in tiles.enumerated() {
             tile.isHidden = false
-            let column = index % columns
-            let row = index / columns
+            let column = index % grid.columns
+            let row = index / grid.columns
+
+            // Centre the last row when it is short, so three cameras read as a
+            // deliberate arrangement rather than a gap on the right.
+            let tilesInRow = min(grid.columns, tiles.count - row * grid.columns)
+            let rowWidth = CGFloat(tilesInRow) * grid.tileSize.width + gap * CGFloat(tilesInRow - 1)
+            let fullWidth = CGFloat(grid.columns) * grid.tileSize.width + gap * CGFloat(grid.columns - 1)
+            let rowInset = (fullWidth - rowWidth) / 2
+
             tile.frame = CGRect(
-                x: CGFloat(column) * (cellWidth + gap),
+                x: grid.origin.x + rowInset + CGFloat(column) * (grid.tileSize.width + gap),
                 // AppKit's origin is bottom-left; fill top-down so tile order
                 // reads the way people expect.
-                y: bounds.height - CGFloat(row + 1) * cellHeight - CGFloat(row) * gap,
-                width: cellWidth,
-                height: cellHeight
+                y: grid.origin.y
+                    + CGFloat(grid.rows - row - 1) * (grid.tileSize.height + gap),
+                width: grid.tileSize.width,
+                height: grid.tileSize.height
             )
             tile.isFocused = (index == focusedIndex) && tiles.count > 1
         }
@@ -134,7 +155,7 @@ final class WallViewController: NSViewController {
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
-        let (columns, _) = GridLayout.dimensions(for: max(tiles.count, 1))
+        let columns = max(gridColumns, 1)
         switch event.keyCode {
         case 123: move(by: -1)                      // ←
         case 124: move(by: 1)                       // →
@@ -186,6 +207,8 @@ final class WallViewController: NSViewController {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var activity: NSObjectProtocol?
+    private var wantsFullscreen = false
+    private var placedDisplayID: UInt32 = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // An appliance must never be throttled or slept out from under itself.
@@ -205,17 +228,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         window.title = "Camera Wall"
         window.backgroundColor = .black
-        window.contentViewController = WallViewController()
+
+        let controller = WallViewController()
+        controller.onDisplayChange = { [weak self] id in self?.move(toDisplay: id) }
+        window.contentViewController = controller
         window.center()
         window.makeKeyAndOrderFront(nil)
 
-        if CommandLine.arguments.contains("--fullscreen") {
+        wantsFullscreen = CommandLine.arguments.contains("--fullscreen")
+        if wantsFullscreen {
             window.toggleFullScreen(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Moves the window to the display chosen during setup.
+    ///
+    /// Matching on CoreGraphics display ID rather than screen index matters:
+    /// indices reshuffle when a display sleeps, is unplugged, or the Mac boots
+    /// before the TV finishes waking, and an index-based choice would silently
+    /// land the wall on the wrong screen.
+    private func move(toDisplay id: UInt32) {
+        guard id != 0, id != placedDisplayID else { return }
+        guard let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+                .uint32Value == id
+        }) else {
+            // The chosen display is not attached — a TV that is off, or an
+            // appliance that booted first. Stay where we are and try again on
+            // the next poll rather than guessing at another screen.
+            return
+        }
+        placedDisplayID = id
+
+        let wasFullscreen = window.styleMask.contains(.fullScreen)
+        if wasFullscreen { window.toggleFullScreen(nil) }
+
+        window.setFrame(screen.frame, display: true)
+        if wantsFullscreen || wasFullscreen {
+            // Let the un-fullscreen animation settle before re-entering, or
+            // AppKit drops the request.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.window.toggleFullScreen(nil)
+            }
+        }
+    }
 }
 
 let app = NSApplication.shared

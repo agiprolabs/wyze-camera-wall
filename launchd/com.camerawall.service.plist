@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.camerawall.service</string>
+
+    <!-- The control plane: serves setup and supervises go2rtc as its child.
+         A LaunchAgent rather than a LaunchDaemon because it reads Wyze
+         credentials from the login Keychain, which only exists inside a
+         logged-in session. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PREFIX__/bin/camerawall</string>
+        <string>-listen</string>
+        <string>__LISTEN__</string>
+    </array>
+
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>10</integer>
+
+    <key>StandardOutPath</key><string>__LOGS__/service.log</string>
+    <key>StandardErrorPath</key><string>__LOGS__/service.log</string>
+</dict>
+</plist>

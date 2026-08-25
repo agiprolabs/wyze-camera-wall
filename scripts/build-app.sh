@@ -26,6 +26,34 @@ APP_SOURCES=("$ROOT"/Sources/CameraWallApp/*.swift)
 
 mkdir -p "$BUILD/bin"
 
+# --- go2rtc: downloaded, not built -------------------------------------------
+
+if [[ ! -x "$BUILD/bin/go2rtc" ]]; then
+  log "fetching go2rtc"
+  "$ROOT/scripts/fetch-go2rtc.sh"
+fi
+
+# --- dashboard + control plane ------------------------------------------------
+
+if command -v npm >/dev/null && [[ -d "$ROOT/web/node_modules" ]]; then
+  log "building setup dashboard"
+  ( cd "$ROOT/web" && npm run build >/dev/null )
+else
+  log "skipping dashboard build (npm or node_modules missing — using committed dist)"
+fi
+
+if command -v go >/dev/null; then
+  log "building camerawall control plane"
+  ( cd "$ROOT" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+      go build -trimpath -ldflags="-s -w" -o "$BUILD/bin/camerawall" ./cmd/camerawall )
+else
+  log "skipping control plane (go not installed)"
+fi
+
+log "building display-tool"
+xcrun --sdk macosx swiftc -target "$TARGET" -swift-version 5 -O \
+  -o "$BUILD/bin/display-tool" "$ROOT/Sources/DisplayTool/main.swift"
+
 # --- rtsp-probe: headless diagnostics ---------------------------------------
 
 log "building rtsp-probe"
@@ -69,17 +97,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Bundle the streaming helpers if they have been built.
-if [[ -x "$BUILD/helpers/wyze-bridge" ]]; then
-  log "bundling helpers"
-  for helper in wyze-bridge go2rtc gwell-proxy camerawall-config ffmpeg; do
-    [[ -f "$BUILD/helpers/$helper" ]] && cp "$BUILD/helpers/$helper" "$APP/Contents/Helpers/"
-  done
-  [[ -f "$BUILD/helpers/build-provenance.json" ]] && \
-    cp "$BUILD/helpers/build-provenance.json" "$APP/Contents/Resources/"
-else
-  log "helpers not built — run scripts/build-helpers.sh (app will still run against a running bridge)"
-fi
+log "bundling helpers"
+for helper in go2rtc camerawall display-tool rtsp-probe; do
+  [[ -f "$BUILD/bin/$helper" ]] && cp "$BUILD/bin/$helper" "$APP/Contents/Helpers/"
+done
+[[ -f "$BUILD/bin/go2rtc-provenance.json" ]] && \
+  cp "$BUILD/bin/go2rtc-provenance.json" "$APP/Contents/Resources/"
 
 # Ad-hoc signing. Developer ID + notarization is the production path; see
 # docs/BUILDING.md.

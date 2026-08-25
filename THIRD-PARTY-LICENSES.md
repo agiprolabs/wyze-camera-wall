@@ -3,50 +3,18 @@
 A Camera Wall release bundles software from other projects. This file records
 what, under which licence, and how to obtain its source.
 
-## docker-wyze-bridge — AGPL-3.0
+## Previously: docker-wyze-bridge (AGPL-3.0) — no longer used
 
-```text
-Project:  https://github.com/IDisposable/docker-wyze-bridge
-Licence:  GNU Affero General Public License v3.0
-Binaries: wyze-bridge, gwell-proxy
-```
+Earlier versions bundled [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge),
+which is AGPL-3.0. It has been removed: go2rtc v1.9.14 added a native
+`wyze://` source that speaks Wyze's P2P protocol directly, so the bridge was a
+layer that, for TUTK cameras, did nothing go2rtc could not do itself.
 
-**This is the licence that constrains redistribution.** The AGPL requires that
-anyone receiving these binaries can obtain the corresponding source.
+**Camera Wall now ships no AGPL code.** The whole distribution is MIT.
 
-Releases satisfy this by building from a **pinned, unmodified upstream tag**
-and recording it in `build-provenance.json`:
-
-```json
-{ "bridge": { "repo": "…", "tag": "v4.5.0", "commit": "da56b95…" } }
-```
-
-Anyone can reproduce the binaries byte-for-byte intent with:
-
-```bash
-./scripts/build-helpers.sh
-```
-
-We apply **no patches**. If that ever changes, the modifications must be
-published under AGPL-3.0 as well.
-
-### Why this does not make Camera Wall AGPL
-
-Camera Wall talks to the bridge over RTSP and HTTP as a **separate process**.
-It does not link against it, embed it, or derive from its source. That is
-ordinary aggregation of independent programs, so the Camera Wall code stays
-MIT.
-
-Shipping the two together in one archive is distribution of an aggregate: the
-AGPL obligations attach to the bridge binaries, not to our code.
-
-**If you would rather not distribute AGPL binaries at all**, ship only the
-Camera Wall components and let `scripts/build-helpers.sh` fetch and build the
-bridge on the target machine. Then you distribute nothing of theirs. That is
-the `--no-helpers` release mode.
-
-*This is a description of the approach taken, not legal advice. If you plan to
-distribute commercially, take your own.*
+That project is still the better choice for camera families go2rtc does not
+cover — OG/Gwell models and doorbell-lineage hardware — and remains excellent
+work by its maintainers.
 
 ## go2rtc — MIT
 
@@ -59,17 +27,10 @@ Also:     www/video-rtc.js, embedded in the bridge's own web UI
 
 MIT permits redistribution with the copyright notice retained.
 
-## FFmpeg — LGPL-2.1+ / GPL-2+ depending on build
+## FFmpeg — not bundled
 
-Only bundled if you place a binary in `.build/helpers/ffmpeg`. Releases do
-**not** ship one by default — installs use Homebrew's, or go without.
-
-FFmpeg's licence depends on the flags it was compiled with. If you bundle one,
-determine its licence and comply with it; a build configured with `--enable-gpl`
-or `--enable-nonfree` carries obligations an LGPL build does not.
-
-Camera Wall does not link FFmpeg. The bridge invokes it as a subprocess for
-JPEG snapshots and for Gwell/OG cameras.
+Releases ship no FFmpeg binary and Camera Wall does not require one. Nothing in
+the streaming path invokes it.
 
 ## Camera Wall — MIT
 
