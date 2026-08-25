@@ -74,7 +74,7 @@ couple of minutes and means you can read exactly what you are running.
 xcode-select --install          # if you don't have it
 brew install go node            # build-time only
 
-git clone https://github.com/<owner>/wyze-camera-wall.git
+git clone https://github.com/agiprolabs/wyze-camera-wall.git
 cd wyze-camera-wall
 
 ./scripts/build-app.sh          # fetches go2rtc, builds everything
