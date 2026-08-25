@@ -6,9 +6,9 @@
 Apple Silicon Mac        arm64 only; a Rosetta build is refused
 macOS 14+
 Xcode Command Line Tools xcode-select --install
-Go 1.24+                 brew install go       (streaming helpers)
+Go 1.24+                 brew install go       (control plane)
 Node 20+                 brew install node     (dashboard)
-ffmpeg                   brew install ffmpeg   (optional — see below)
+(no ffmpeg needed)
 ```
 
 **Full Xcode is not required.** The build uses `swiftc` directly rather than
@@ -22,29 +22,25 @@ manifest fails to link. `scripts/build-app.sh` sidesteps that entirely.
 ## Build
 
 ```bash
-./scripts/build-helpers.sh   # wyze-bridge, gwell-proxy, go2rtc (native arm64)
-./scripts/build-app.sh       # CameraWall.app + rtsp-probe
-./scripts/test.sh            # unit tests
+./scripts/build-app.sh   # fetches go2rtc, builds everything
+./scripts/install.sh     # install and start
+./scripts/test.sh        # unit tests
+./scripts/package.sh     # optional: release archive
 ```
 
-`build-helpers.sh` is a mechanical translation of upstream's Dockerfile: it
-clones `IDisposable/docker-wyze-bridge` at a pinned tag, reads `GO2RTC_VERSION`
-**out of that Dockerfile** rather than hardcoding it, fetches the matching
-macOS go2rtc binary, builds both Go binaries `CGO_ENABLED=0 GOOS=darwin
-GOARCH=arm64`, verifies every output with `lipo`, and records provenance.
+`build-app.sh` fetches the pinned go2rtc release, builds the control plane,
+display tool, RTSP probe and app, verifies every binary is arm64, and assembles
+the bundle. `fetch-go2rtc.sh` pins the version rather than tracking latest: an
+upstream release should not change streaming behaviour on an appliance without
+someone deciding to.
 
-Version skew between the bridge and go2rtc is the likeliest silent breakage,
-which is why the version is parsed rather than pinned in two places.
+## Release archive
 
-## ffmpeg
+`./scripts/package.sh` produces `dist/CameraWall-<version>-arm64.tar.gz`.
 
-Needed only for JPEG snapshots and for Gwell/OG cameras, whose sidecar spawns
-one ffmpeg per camera. A TUTK-only fleet with no snapshots does not need it.
-
-For an appliance, prefer a vendored static arm64 build in
-`Contents/Helpers/` over Homebrew: a `brew upgrade` should not be able to
-change the video path, and `/opt/homebrew` may not be on the appliance user's
-`PATH`.
+Useful for deploying to machines you control. For public distribution prefer
+having people build from source: an unsigned binary from the internet trips
+Gatekeeper, and notarization needs a paid Developer ID.
 
 ## Signing
 
@@ -59,16 +55,12 @@ An appliance that trips a Gatekeeper prompt after an OS update has failed its
 unattended requirement, so whichever path you choose, record it — it changes
 the update procedure.
 
-## Running an unsupported configuration
+## Upstream dependency
 
-Upstream publishes `linux/amd64` and `linux/arm64` images only. `darwin/arm64`
-is not a configuration they build, test, or support. Nothing in the code
-prevents it and it has worked unpatched so far, but we own it:
+go2rtc publishes official macOS arm64 builds, so this is a supported
+configuration — unlike earlier versions of this project, which ran
+docker-wyze-bridge outside its container.
 
-1. Pin the bridge to a tag, never track `main`.
-2. Read `GO2RTC_VERSION` from the Dockerfile at build time.
-3. Treat an upstream bump as a platform change: rebuild, re-verify
-   architecture, and re-test streams before deploying.
-4. Keep the previous known-good helper set for rollback.
-
-Report anything upstream only after reproducing it on Linux.
+Treat a go2rtc version bump as a platform change: rebuild, re-verify
+architecture, and re-test streams before deploying. `fetch-go2rtc.sh` records
+the version and checksum in `go2rtc-provenance.json`.

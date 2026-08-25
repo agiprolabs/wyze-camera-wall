@@ -1,172 +1,213 @@
-# Camera Wall
+# Wyze Camera Wall
 
-A native macOS appliance that shows your Wyze cameras on a TV, continuously,
-with no browser and no Docker.
+Turn a Mac mini into a dedicated security-monitor appliance: your Wyze cameras,
+live on a TV, all the time.
 
-Point a Mac mini at a television, and it boots straight into a grid of live
-camera feeds — recovering on its own from camera drops, network loss, crashes
-and power cuts, without anyone touching a keyboard.
+No Docker. No browser. No cloud. No subscription.
 
 ```text
-Wyze cameras ──LAN P2P──> wyze-bridge ──RTSP──> CameraWall.app ──HDMI──> TV
-                          (Go, native)          (Swift, VideoToolbox)
+Wyze cameras ──local P2P──> go2rtc ──RTSP──> CameraWall.app ──HDMI──> TV
+                            (MIT)            (Swift · VideoToolbox)
 ```
 
-**Status:** working and in use. Streams live video, survives reconnects.
-Not yet burned in for 72 hours; see [Roadmap](#roadmap).
+Plug in the TV, power on the Mac, and the wall appears. It recovers on its own
+from camera dropouts, network loss, crashes and power cuts — no keyboard, no
+mouse, nobody logging in.
+
+**Status:** running in production on real hardware. Streams live 1080p, survives
+crashes, restarts unattended. Not yet burned in for 72 hours.
 
 ---
 
-## Why this exists
+## Why
 
-Wyze cameras have no usable local video output. The usual answer is
-[docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge) plus a
-browser in kiosk mode, which works but drags in Docker Desktop, a Linux VM, a
-container-NAT problem, and a browser rendering eight video elements forever.
+Wyze cameras have no local video output, and the Wyze app is not a monitor. The
+usual workaround is a Docker stack plus a browser in kiosk mode, which means a
+container runtime, a Linux VM, a NAT problem, and a browser rendering eight
+video elements forever.
 
-On a Mac none of that is necessary:
+On a Mac none of that is needed:
 
-- **The bridge is a Go program that happens to ship in a container.** It builds
-  `CGO_ENABLED=0` with no Linux-specific dependency, so it runs natively — and
-  the camera↔bridge NAT problem simply stops existing, because there is no
-  container NAT to traverse.
-- **The display doesn't need a browser.** RTSP over loopback into VideoToolbox
-  and `AVSampleBufferDisplayLayer` means frames go decoder → IOSurface →
-  compositor without passing through app code. No WebRTC negotiation, no kiosk
-  flags, no autoplay policy, no multi-GB browser.
+- **[go2rtc](https://github.com/AlexxIT/go2rtc) speaks Wyze's P2P protocol
+  natively** (since v1.9.14). One MIT binary, no bridge, no container, no SDK.
+  Video goes directly from camera to Mac over your LAN.
+- **VideoToolbox decodes straight to the screen.** Frames go decoder → IOSurface
+  → compositor with no copy through app code. A few hundred MB of RAM instead of
+  a browser's multiple GB.
+
+Everything is local. After the initial sign-in, streaming never touches the
+internet.
 
 ## Features
 
-- **Native, no Docker.** Three helper binaries and one app.
-- **Unattended sign-in**, including 2FA via a TOTP secret.
-- **Per-site awareness.** Cameras at other locations are detected and hidden by
-  default, so the same install works at every site with the same credentials.
-- **Real liveness.** Stall detection from decoded-frame progress — the bridge
-  reports "streaming" for cameras with no media path at all.
-- **Per-camera isolation.** Independent state machines and capped backoff; one
-  failing camera never restarts another.
-- **Web dashboard** for setup and administration, so provisioning needs no
-  keyboard attached to the TV.
-- **TV-first UI.** Arrows select, Enter fullscreens, Escape returns.
+- **Live grid** of 1–12 cameras, always 16:9, letterboxed rather than cropped
+- **Setup in a browser** — guided steps that explain each one, no config files
+- **Pick your screen** — choose the HDMI display; the wall remembers it
+- **Per-site awareness** — cameras at other locations are detected and hidden,
+  so the same install works at every site with the same account
+- **Real liveness** — stall detection from decoded frames, not from a status
+  field that can claim "streaming" while nothing arrives
+- **Per-camera isolation** — independent reconnect with capped backoff; one
+  failing camera never disturbs another
+- **Starts itself** — launchd-supervised, returns after crash, reboot or power cut
+- **TV-first** — arrows select, Enter fullscreens, Escape returns
 
 ## Requirements
 
-Apple Silicon Mac, macOS 14+, Xcode Command Line Tools, Go, Node, and a Wyze
-account with API credentials. Full Xcode is **not** required.
-
-## Quick start
-
-```bash
-git clone https://github.com/<you>/camera-wall.git
-cd camera-wall
-
-./scripts/build-helpers.sh    # native arm64 bridge + go2rtc
-./scripts/build-app.sh        # CameraWall.app
-
-./.build/helpers/camerawall-config &   # dashboard on http://127.0.0.1:5081
-```
-
-Open the dashboard, enter your Wyze credentials, then:
-
-```bash
-./scripts/run-bridge.sh &
-open ./.build/CameraWall.app --args --fullscreen
-```
-
-### Credentials
-
-You need **four** values, plus a fifth if the account has 2FA:
-
 | | |
 |---|---|
-| `WYZE_EMAIL` / `WYZE_PASSWORD` | your account |
-| `WYZE_API_ID` / `WYZE_API_KEY` | [Wyze Developer Console](https://developer-api-console.wyze.com/#/apikey/view) |
-| `WYZE_TOTP_KEY` | the authenticator **setup key**, not a 6-digit code |
+| Hardware | Apple Silicon Mac (Mac mini recommended), macOS 14+ |
+| Build | Xcode Command Line Tools, Go, Node — **no full Xcode** |
+| Account | Wyze account with an API ID and API Key |
+| Cameras | Any Wyze model go2rtc supports over TUTK — see [compatibility](https://github.com/AlexxIT/go2rtc/blob/master/internal/wyze/README.md) |
 
-All are stored in the macOS Keychain, never on disk in plaintext.
+Verified on Wyze Cam Pan v3. Most Wyze cameras use TUTK; OG/Gwell models and
+some doorbells are not supported (see [Limitations](#limitations)).
 
-**Signing in with Google or Apple?** That cannot work — the OAuth flow returns
-no token an API client can use. Add a password to the same account via the
-forgot-password flow, then switch 2FA to an authenticator app.
-[docs/CREDENTIALS.md](docs/CREDENTIALS.md) has the full path, including why SMS
-and email 2FA will pass your setup test and then fail every power cut.
+## Install
 
-## How it fits together
+You build it yourself. There are no prebuilt downloads — an unsigned binary from
+the internet trips Gatekeeper and deserves your suspicion. Building takes a
+couple of minutes and means you can read exactly what you are running.
 
-| Component | What it does |
-|---|---|
-| `wyze-bridge` + `go2rtc` | authenticate, discover cameras, expose RTSP on `127.0.0.1:8554` |
-| `camerawall-config` | dashboard + config API; owns credentials and camera settings |
-| `CameraWall.app` | reads config, renders tiles; owns no state |
+```bash
+xcode-select --install          # if you don't have it
+brew install go node            # build-time only
 
-The app writes nothing, on purpose: a wall that is crash-looping on bad config
-must be fixable from somewhere other than itself.
+git clone https://github.com/<owner>/wyze-camera-wall.git
+cd wyze-camera-wall
 
-## Two sites
+./scripts/build-app.sh          # fetches go2rtc, builds everything
+./scripts/install.sh            # installs and starts
+```
 
-Install the same build at each location with the same credentials. Each
-appliance compares camera IPs against its own networks and shows only what it
-can reach; cameras elsewhere are marked remote and hidden.
+Then open **http://127.0.0.1:5081** and follow the setup.
 
-Nothing is per-site configured. A second location is a plain install.
+### What you'll need during setup
+
+**An API ID and Key** from the
+[Wyze Developer Console](https://developer-api-console.wyze.com/#/apikey/view).
+The Key is shown once. These identify the *application*, so your email and
+password are still required — everything is stored in the macOS Keychain, never
+on disk in plain text.
+
+**Two-factor authentication turned off** on that account. go2rtc cannot answer a
+2FA challenge — there is nowhere for it to enter a code. Use a dedicated Wyze
+account for the appliance, with your cameras shared to it, and keep 2FA on your
+personal account.
+
+**Signing in with Google or Apple?** That won't work — those produce no
+credential an API client can use. Use *Forgot password* at wyze.com/login with
+the same email to add a password to your existing account; both sign-in methods
+work afterwards.
+
+## Running unattended
+
+For the wall to come back by itself after a power cut, macOS needs **automatic
+login**, which requires **FileVault off**. That is a real tradeoff, and the
+installer reports where you stand rather than changing it for you.
+
+It is defensible for a dedicated appliance holding no personal data — Keychain
+items stay encrypted either way — but it is your decision to make deliberately.
+
+The installer also offers to disable sleep and enable restart-after-power-failure.
+
+```bash
+./scripts/install.sh --no-power    # skip the sudo step
+./scripts/install.sh --uninstall   # clean removal
+```
+
+## Multiple locations
+
+Install the same build at each site with the same Wyze account. Each appliance
+compares camera addresses against its own network and shows only what it can
+reach; cameras elsewhere are marked as belonging to another location and hidden.
+
+Nothing is configured per site. A second location is a plain install.
 
 ## Troubleshooting
 
 ```bash
-.build/bin/rtsp-probe rtsp://127.0.0.1:8554/<camera> 15
+~/Library/Application\ Support/CameraWall/bin/rtsp-probe \
+  rtsp://127.0.0.1:8554/<camera> 15
 ```
 
 Decodes a stream headlessly and reports resolution, frame rate, bitrate and
-time-to-first-frame. When a tile is dark, this tells you whether the problem is
-the stream or the app.
+time-to-first-frame. When a tile is dark, this says whether the problem is the
+stream or the app.
 
-Three things that look like bugs and are not:
+Logs: `~/Library/Logs/CameraWall/`
 
-- **First connect takes 30+ seconds.** TUTK P2P discovery is slow, and RTSP
-  returns 404 until the producer exists. 404 means "still connecting".
-- **A camera shows `streaming` but nothing renders.** The bridge's state
-  tracks the Wyze *cloud* session, not whether bytes reach you.
-- **Cameras at another location never connect.** Expected — see
-  [docs/CAMERAS.md](docs/CAMERAS.md).
+Three things that look like faults and are not:
+
+- **First connect takes 30+ seconds.** Wyze P2P discovery is slow on a cold
+  start, and RTSP returns 404 until the stream exists. 404 means "still
+  connecting".
+- **Cameras at another location never connect.** Expected — install there too.
+- **`[OOO]` lines in the log.** go2rtc's P2P layer resynchronising. Noisy, but
+  streaming is unaffected.
+
+## Limitations
+
+- **TUTK cameras only.** OG/Gwell models and doorbell-lineage hardware are not
+  supported. For those, use
+  [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge).
+- **2FA must be off** on the account the appliance uses.
+- **No recording.** This is a live monitor, not an NVR. go2rtc's RTSP output can
+  feed [Frigate](https://frigate.video/) if you want recording and detection.
+- **Apple Silicon only.**
+- **Not burned in.** Longest verified run is hours, not days.
 
 ## Security
 
-- Never expose any port to the internet. Use a VPN for remote access.
-- Secrets live in the Keychain; the API reports presence, never values.
-- The dashboard binds loopback by default; LAN binding requires a setup token.
-- Unattended auto-login requires FileVault off — a deliberate tradeoff,
-  documented in the PRD, mitigated by Keychain storage and a dedicated
-  non-admin account.
+- Nothing is exposed to the internet. Every port binds loopback.
+- Credentials live in the macOS Keychain; the setup API reports whether a value
+  is set, never what it is.
+- The setup server binds `127.0.0.1` by default. LAN binding is opt-in and
+  requires a token.
+- go2rtc's own API is **always** loopback — `GET /api/config` returns stored
+  credentials in plaintext to any caller that can reach it.
+- For remote viewing, use a VPN (Tailscale, WireGuard). Never port-forward.
+
+## How it works
+
+| Component | Role |
+|---|---|
+| `go2rtc` | Speaks Wyze P2P, serves RTSP on loopback |
+| `camerawall` | Setup wizard, camera selection, supervises go2rtc |
+| `CameraWall.app` | Renders the grid; owns no state |
+
+The app writes nothing on purpose: a wall crash-looping on bad configuration has
+to be fixable from somewhere other than itself.
+
+The RTSP client is written from scratch — AVFoundation cannot play RTSP — and
+handles the parts that actually break: FU-A fragment reassembly, sequence gaps,
+mid-stream resolution changes, and server-assigned interleaved channels.
 
 ## Documentation
 
 | | |
 |---|---|
-| [BUILDING.md](docs/BUILDING.md) | toolchain, signing, unsupported-build policy |
-| [CREDENTIALS.md](docs/CREDENTIALS.md) | Wyze auth, Google sign-in, TOTP |
+| [BUILDING.md](docs/BUILDING.md) | toolchain, signing, release packaging |
+| [CREDENTIALS.md](docs/CREDENTIALS.md) | Wyze auth, Google sign-in, 2FA |
 | [CAMERAS.md](docs/CAMERAS.md) | transports, sites, outage behaviour |
-| [NATIVE-PORT-NOTES.md](docs/NATIVE-PORT-NOTES.md) | running the bridge outside its container |
 | [PLAN.md](docs/PLAN.md) | build phases and status |
-| `wyze-camera-wall-prd-v4-native-mac.md` | the specification |
-
-## Roadmap
-
-Working: native helpers, unattended auth, RTSP/H.264 decode, grid, fullscreen,
-per-site detection, stall detection, dashboard.
-
-Not yet: launchd supervision and auto-start, kiosk/auto-login provisioning,
-audio in fullscreen, notarized builds, 72-hour burn-in.
 
 ## Credits
 
-Built on [IDisposable/docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge)
-and [AlexxIT/go2rtc](https://github.com/AlexxIT/go2rtc). This project would not
-be possible without either, and it runs the bridge in a configuration its
-authors do not support — please reproduce issues on Linux before reporting them
-upstream.
+Built on **[go2rtc](https://github.com/AlexxIT/go2rtc)** by
+[@AlexxIT](https://github.com/AlexxIT), with the Wyze P2P source contributed by
+[@seydx](https://github.com/seydx). That work is what makes this possible —
+without it there is no local Wyze video at all.
 
-Not affiliated with or endorsed by Wyze Labs.
+Thanks also to [IDisposable](https://github.com/IDisposable/docker-wyze-bridge)
+and [mrlt8](https://github.com/mrlt8/docker-wyze-bridge), whose bridge this
+project used before go2rtc gained native Wyze support, and which remains the
+right choice for camera families go2rtc does not cover.
 
-## License
+## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Bundles go2rtc, also MIT. No AGPL code.
+
+Wyze is a trademark of Wyze Labs, Inc. This project is not affiliated with,
+endorsed by, or supported by them, and contains no Wyze source code.

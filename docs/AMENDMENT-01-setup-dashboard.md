@@ -1,5 +1,10 @@
 # Amendment 01 — local web dashboard for setup and administration
 
+> **Update:** the `camera-wall-api` described here shipped as `camerawall`,
+> and docker-wyze-bridge was later removed entirely — go2rtc gained native Wyze
+> support. The reasoning for a separate control-plane process still holds.
+
+
 **Amends:** PRD V4 §4.1 (credentials), §10 (app responsibilities), §11 (repo layout)
 **Status:** accepted
 **Date:** 2026-08-24

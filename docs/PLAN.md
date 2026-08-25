@@ -1,5 +1,10 @@
 # Build Plan — CameraWall
 
+> **Update:** phases below were written against a docker-wyze-bridge stack.
+> That dependency is gone; go2rtc speaks Wyze P2P natively. The gates still
+> describe what has to be true, but the bridge-specific steps no longer apply.
+
+
 Working plan for implementing `wyze-camera-wall-prd-v4-native-mac.md`. Tracks actual progress; update as gates pass.
 
 ## Build host

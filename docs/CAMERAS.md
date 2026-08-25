@@ -31,8 +31,8 @@ site's appliance and default to hidden; that is not a fault.
 | Transport | Models | Media path | Survives an internet outage? |
 |---|---|---|---|
 | **TUTK** | most of the fleet | direct LAN P2P | **yes**, if the camera is local |
-| **Gwell** | Window Cam (`GW_WC`), OG (`GW_GC1`/`GC2`) | direct LAN P2P via `gwell-proxy` | **yes**, if local |
-| **WebRTC / KVS** | doorbell lineage (`GW_BE1`, `GW_DBD`) | Wyze cloud signalling every session | **no** |
+| **Gwell** | Window Cam, OG models | not supported here — use docker-wyze-bridge | — |
+| **Doorbell lineage** | Doorbell Pro, Duo | not supported here — use docker-wyze-bridge | — |
 
 ## Two traps
 
@@ -43,10 +43,9 @@ and then fails with `discovery timeout` — it is trying LAN-direct P2P to an
 address that does not exist here. The model tells you which protocol is spoken,
 not whether there is a path to speak it over.
 
-**The bridge cannot tell you which cameras work.** It reports
-`state: "streaming"` for cameras whose media path does not exist at all. Use it
-to explain a dark tile, never to detect one — the wall's own decoded-frame
-progress is the only real liveness signal.
+**A stream existing does not mean video is arriving.** The wall derives
+liveness from its own decoded-frame progress; nothing upstream can be trusted
+to report a frozen stream.
 
 ## First connect is slow
 
