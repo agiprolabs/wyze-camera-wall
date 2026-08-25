@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.camerawall.bridge</string>
+
+    <!-- A LaunchAgent, not a LaunchDaemon: the bridge reads Wyze credentials
+         from the user's login Keychain, which only exists inside a logged-in
+         session. A daemon would have no Keychain to read. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PREFIX__/bin/camerawall-bridge</string>
+    </array>
+
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key><false/>
+    </dict>
+    <!-- Throttle restarts so a bridge that cannot authenticate does not spin. -->
+    <key>ThrottleInterval</key><integer>15</integer>
+
+    <key>StandardOutPath</key><string>__LOGS__/bridge.log</string>
+    <key>StandardErrorPath</key><string>__LOGS__/bridge.log</string>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>

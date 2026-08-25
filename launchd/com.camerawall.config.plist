@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.camerawall.config</string>
+
+    <!-- The dashboard runs even when the wall does not. If a bad configuration
+         is crash-looping the display, the thing that fixes configuration must
+         still be reachable. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PREFIX__/bin/camerawall-config</string>
+        <string>-listen</string>
+        <string>__LISTEN__</string>
+    </array>
+
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>10</integer>
+
+    <key>StandardOutPath</key><string>__LOGS__/config.log</string>
+    <key>StandardErrorPath</key><string>__LOGS__/config.log</string>
+</dict>
+</plist>
