@@ -1,60 +1,56 @@
-// Typed client for camerawall-config.
+// Client for the camerawall control plane.
 //
-// Secrets are write-only by design: nothing here can read a credential back,
-// because the server never sends one. Presence is a boolean.
+// Credentials are write-only: they go up during sign-in and never come back.
 
-export type Status = 'online' | 'connecting' | 'offline'
-export type Transport = 'tutk' | 'gwell' | 'webrtc-kvs' | 'unknown'
+export type Stage = 'credentials' | 'cameras' | 'display' | 'ready'
 
-export interface Camera {
-  id: string
+export interface Status {
+  stage: Stage
+  go2rtcRunning: boolean
+  go2rtcReady: boolean
+  email: string
+  credentialsSet: boolean
+  camerasEnabled: number
+  displayId: number
+}
+
+export interface DiscoveredCamera {
+  mac: string
   name: string
   streamName: string
-  status: Status
-  transport: Transport
-  cloudDependent: boolean
-  enabled: boolean
+  model: string
+  ip: string
+  site: 'local' | 'remote' | 'unknown'
+  selected: boolean
   order: number
-  aspect: 'cover' | 'contain'
-  audio: boolean
-  rtspPath?: string
 }
 
-export interface Issue {
-  ID: string
-  Severity: string
-  Scope: string
-  Camera: string
-  Message: string
-  Detail: string
+export interface Display {
+  id: number
+  name: string
+  width: number
+  height: number
+  refreshHz: number
+  isBuiltin: boolean
+  isMain: boolean
+  selected: boolean
 }
 
-export type Presence = Record<string, boolean>
-
-export interface SystemStatus {
-  bridgeReachable: boolean
-  bridgeStatus?: string
-  bridgeVersion?: string
-  authFailed: boolean
-  authMessage?: string
-  issues?: Issue[]
-  credentials: Presence
-  missingRequired?: string[]
-  cameraCount: number
-  onlineCount: number
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** Set when Wyze demanded a second factor — see `remedy`. */
+    readonly needsMfa = false,
+    readonly remedy?: string,
+  ) {
+    super(message)
+  }
 }
 
-export const CREDENTIAL_FIELDS = [
-  { key: 'WYZE_EMAIL', label: 'Wyze account email', type: 'email', required: true },
-  { key: 'WYZE_PASSWORD', label: 'Wyze password', type: 'password', required: true },
-  { key: 'WYZE_API_ID', label: 'API ID', type: 'password', required: true },
-  { key: 'WYZE_API_KEY', label: 'API Key', type: 'password', required: true },
-  { key: 'WYZE_TOTP_KEY', label: 'TOTP secret', type: 'password', required: false },
-] as const
-
-// The setup token is only issued when the service is LAN-bound. Lift it out of
-// the URL on first load and keep it in sessionStorage so it stops appearing in
-// the address bar, browser history, or a screenshot of the setup screen.
+// The setup token only exists when the service is LAN-bound. Lift it out of
+// the URL on first load so it stops appearing in the address bar, history, or
+// a screenshot of the setup screen.
 const TOKEN_KEY = 'camerawall.token'
 
 function token(): string | null {
@@ -69,12 +65,6 @@ function token(): string | null {
   return sessionStorage.getItem(TOKEN_KEY)
 }
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message)
-  }
-}
-
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const t = token()
   const res = await fetch(`/api${path}`, {
@@ -85,35 +75,29 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   })
+  const text = await res.text()
+  let body: any = {}
+  try { body = text ? JSON.parse(text) : {} } catch { /* non-JSON */ }
+
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`
-    try {
-      const body = await res.json()
-      if (body?.error) msg = body.error
-    } catch { /* non-JSON error body */ }
-    throw new ApiError(msg, res.status)
+    throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, !!body?.needsMfa, body?.remedy)
   }
-  return res.json() as Promise<T>
+  return body as T
 }
 
 export const api = {
-  status: () => call<SystemStatus>('/status'),
+  status: () => call<Status>('/status'),
 
-  cameras: () => call<{ cameras: Camera[]; bridgeReachable: boolean }>('/cameras'),
+  signIn: (v: { email: string; password: string; apiId: string; apiKey: string }) =>
+    call<{ cameras: number }>('/signin', { method: 'POST', body: JSON.stringify(v) }),
 
-  // Only the fields present are changed; omitted keys are left untouched.
-  saveCredentials: (values: Record<string, string>) =>
-    call<{ stored: string[]; credentials: Presence; missingRequired?: string[]; note?: string }>(
-      '/credentials',
-      { method: 'POST', body: JSON.stringify(values) },
-    ),
+  cameras: () => call<{ cameras: DiscoveredCamera[]; error?: string }>('/cameras'),
 
-  clearCredentials: () =>
-    call<{ credentials: Presence }>('/credentials', { method: 'DELETE' }),
+  selectCameras: (selected: Record<string, boolean>) =>
+    call<{ status: string }>('/cameras', { method: 'POST', body: JSON.stringify({ selected }) }),
 
-  updateCamera: (id: string, patch: Partial<Pick<Camera, 'name' | 'enabled' | 'order' | 'aspect' | 'audio'>>) =>
-    call<{ status: string }>(`/cameras/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    }),
+  displays: () => call<{ displays: Display[]; error?: string }>('/displays'),
+
+  selectDisplay: (id: number) =>
+    call<{ status: string }>('/displays', { method: 'POST', body: JSON.stringify({ id }) }),
 }

@@ -1,221 +1,333 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  api, ApiError, CREDENTIAL_FIELDS,
-  type Camera, type SystemStatus, type Transport,
-} from './api'
+import { api, ApiError, type DiscoveredCamera, type Display, type Stage, type Status } from './api'
 
-/** Poll interval. Slow enough to be invisible, fast enough that entering
- *  credentials feels like it did something. */
-const POLL_MS = 4000
+const STEPS: { id: Stage; label: string }[] = [
+  { id: 'credentials', label: 'Wyze account' },
+  { id: 'cameras', label: 'Cameras' },
+  { id: 'display', label: 'Display' },
+  { id: 'ready', label: 'Done' },
+]
 
 export default function App() {
-  const [status, setStatus] = useState<SystemStatus | null>(null)
-  const [cameras, setCameras] = useState<Camera[]>([])
+  const [status, setStatus] = useState<Status | null>(null)
+  const [viewing, setViewing] = useState<Stage | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
-      const [s, c] = await Promise.all([api.status(), api.cameras()])
-      setStatus(s)
-      setCameras(c.cameras)
+      setStatus(await api.status())
       setError(null)
     } catch (e) {
       setError(e instanceof ApiError && e.status === 401
-        ? 'Setup token required. Open the link printed in the service log.'
-        : e instanceof Error ? e.message : 'Unreachable')
+        ? 'Setup token required — open the link printed in the service log.'
+        : 'Camera service unavailable.')
     }
   }, [])
 
   useEffect(() => {
     void refresh()
-    const t = setInterval(() => void refresh(), POLL_MS)
+    const t = setInterval(() => void refresh(), 5000)
     return () => clearInterval(t)
   }, [refresh])
+
+  // The wizard follows the service's stage, but once setup is complete the
+  // operator can step back to any screen to change something.
+  const stage = viewing ?? status?.stage ?? 'credentials'
+  const reached = STEPS.findIndex(s => s.id === (status?.stage ?? 'credentials'))
 
   return (
     <div className="app">
       <header>
         <h1>Camera Wall</h1>
-        <p className="sub">Local setup &amp; administration</p>
+        <p className="sub">Setup</p>
       </header>
 
+      <ol className="steps">
+        {STEPS.map((s, i) => (
+          <li
+            key={s.id}
+            className={[
+              s.id === stage ? 'current' : '',
+              i < reached ? 'done' : '',
+              i <= reached ? 'clickable' : '',
+            ].join(' ')}
+            onClick={() => i <= reached && setViewing(s.id)}
+          >
+            <span className="num">{i < reached ? '✓' : i + 1}</span>
+            {s.label}
+          </li>
+        ))}
+      </ol>
+
       {error && <div className="banner error">{error}</div>}
-      {status && <StatusPanel status={status} />}
+      {status && !status.go2rtcReady && (
+        <div className="banner warn">Starting the streaming engine…</div>
+      )}
 
-      <Credentials status={status} onSaved={refresh} />
-      <Cameras cameras={cameras} bridgeReachable={status?.bridgeReachable ?? false} onChanged={refresh} />
+      {stage === 'credentials' && <CredentialsStep onDone={() => { setViewing(null); void refresh() }} status={status} />}
+      {stage === 'cameras' && <CamerasStep onDone={() => { setViewing(null); void refresh() }} />}
+      {stage === 'display' && <DisplayStep onDone={() => { setViewing(null); void refresh() }} />}
+      {stage === 'ready' && <ReadyStep status={status} onEdit={setViewing} />}
 
-      <footer>
-        Local network only. Never expose this to the internet — use a VPN for remote access.
-      </footer>
+      <footer>Local network only. Never expose this to the internet — use a VPN for remote access.</footer>
     </div>
   )
 }
 
-function StatusPanel({ status }: { status: SystemStatus }) {
-  // Three distinct failure states that people habitually conflate. Each has a
-  // different fix, so each gets its own message.
-  const state = !status.bridgeReachable
-    ? { tone: 'warn', title: 'Bridge not running',
-        detail: 'Start it with scripts/run-bridge.sh. Credentials can still be entered below.' }
-    : status.authFailed
-    ? { tone: 'error', title: 'Wyze sign-in failed',
-        detail: status.authMessage ?? 'Check the credentials below.' }
-    : status.cameraCount === 0
-    ? { tone: 'warn', title: 'Signed in, no cameras found',
-        detail: 'The account authenticated but reported no cameras.' }
-    : { tone: 'ok', title: `${status.onlineCount} of ${status.cameraCount} cameras online`,
-        detail: 'Bridge healthy.' }
+/* ------------------------------------------------------------------ step 1 */
 
-  return (
-    <section className={`status ${state.tone}`}>
-      <div className="status-main">
-        <span className={`dot ${state.tone}`} aria-hidden />
-        <div>
-          <strong>{state.title}</strong>
-          <p>{state.detail}</p>
-        </div>
-      </div>
-      {status.bridgeVersion && <span className="version">bridge {status.bridgeVersion}</span>}
-    </section>
-  )
-}
+function CredentialsStep({ onDone, status }: { onDone: () => void; status: Status | null }) {
+  const [v, setV] = useState({ email: '', password: '', apiId: '', apiKey: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<{ message: string; remedy?: string } | null>(null)
 
-function Credentials({ status, onSaved }: { status: SystemStatus | null; onSaved: () => void }) {
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
-  const presence = status?.credentials ?? {}
-
-  async function save(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault()
-    // Only send fields actually typed into — a blank box means "leave alone",
-    // not "erase", so a partial edit can't wipe a stored secret.
-    const dirty = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ''))
-    if (Object.keys(dirty).length === 0) return
-    setSaving(true)
+    setBusy(true); setErr(null)
     try {
-      const res = await api.saveCredentials(dirty)
-      setValues({})
-      setNote(res.note ?? 'Saved.')
-      onSaved()
+      await api.signIn(v)
+      onDone()
     } catch (e) {
-      setNote(e instanceof Error ? e.message : 'Save failed')
-    } finally {
-      setSaving(false)
-    }
+      if (e instanceof ApiError) setErr({ message: e.message, remedy: e.remedy })
+      else setErr({ message: 'Sign-in failed.' })
+    } finally { setBusy(false) }
   }
 
   return (
     <section className="card">
-      <h2>Wyze credentials</h2>
-      <p className="hint">
-        All four are required. The API ID and Key come from the{' '}
-        <a href="https://developer-api-console.wyze.com/#/apikey/view" target="_blank" rel="noreferrer">
-          Wyze Developer Console
-        </a>. Stored in the macOS Keychain — never written to disk, and never shown again.
-      </p>
+      <h2>Connect your Wyze account</h2>
+      {status?.email && <p className="hint">Currently signed in as <strong>{status.email}</strong>.</p>}
 
-      <form onSubmit={save}>
-        {CREDENTIAL_FIELDS.map((f) => (
-          <label key={f.key} className="field">
-            <span className="label-row">
-              <span>{f.label}{f.required && <em className="req"> required</em>}</span>
-              <span className={`chip ${presence[f.key] ? 'set' : 'unset'}`}>
-                {presence[f.key] ? 'set' : 'not set'}
-              </span>
-            </span>
-            <input
-              type={f.type}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={presence[f.key] ? 'unchanged — type to replace' : 'not set'}
-              value={values[f.key] ?? ''}
-              onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-            />
-            {f.key === 'WYZE_TOTP_KEY' && (
-              <small className="hint">
-                The long base32 secret revealed when pairing an <strong>authenticator app</strong>,
-                not a 6-digit code. It is what lets the wall sign in unattended after a reboot.
-                SMS and email 2FA cannot be automated — they will pass setup and then fail
-                every power cut. Signing in with Google? See <code>docs/CREDENTIALS.md</code>.
-              </small>
-            )}
-          </label>
-        ))}
+      <details className="explain" open>
+        <summary>You'll need an API Key — here's how to get one</summary>
+        <ol>
+          <li>
+            Open the <a href="https://developer-api-console.wyze.com/#/apikey/view" target="_blank" rel="noreferrer">
+            Wyze Developer Console</a> and sign in.
+          </li>
+          <li>Create an API Key. You'll get two values: an <strong>API ID</strong> and an <strong>API Key</strong>.</li>
+          <li>Copy them now — <strong>the Key is shown only once.</strong></li>
+        </ol>
+        <p className="note">
+          The API Key identifies the app, not you, so your email and password are still
+          needed. They're stored in the macOS Keychain and never written to disk in plain text.
+        </p>
+      </details>
+
+      <details className="explain">
+        <summary>Two-factor authentication must be off</summary>
+        <p>
+          The streaming engine can't answer a 2FA challenge — there's no place for it to
+          enter a code. If your account has 2FA enabled, turn it off in the Wyze app under
+          <strong> Account → Two-Factor Authentication</strong>.
+        </p>
+        <p className="note">
+          Consider using a dedicated Wyze account for this appliance, with your cameras
+          shared to it, and keep 2FA on your personal account.
+        </p>
+      </details>
+
+      <details className="explain">
+        <summary>Signing in with Google or Apple?</summary>
+        <p>
+          That won't work here — those sign-ins don't produce anything an API client can use.
+          Use <strong>Forgot password</strong> at wyze.com/login with the <em>same email address</em>
+          {' '}to add a password to your existing account. Both sign-in methods will work afterwards.
+        </p>
+      </details>
+
+      <form onSubmit={submit}>
+        <Field label="Wyze email" type="email" value={v.email} onChange={x => setV({ ...v, email: x })} />
+        <Field label="Wyze password" type="password" value={v.password} onChange={x => setV({ ...v, password: x })} />
+        <Field label="API ID" type="password" value={v.apiId} onChange={x => setV({ ...v, apiId: x })} />
+        <Field label="API Key" type="password" value={v.apiKey} onChange={x => setV({ ...v, apiKey: x })} />
+
+        {err && (
+          <div className="banner error">
+            <strong>{err.message}</strong>
+            {err.remedy && <p>{err.remedy}</p>}
+          </div>
+        )}
 
         <div className="actions">
-          <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save credentials'}</button>
-          <button type="button" className="danger" disabled={saving}
-            onClick={async () => { await api.clearCredentials(); setValues({}); onSaved() }}>
-            Clear all
+          <button type="submit" disabled={busy || !status?.go2rtcReady}>
+            {busy ? 'Signing in…' : 'Sign in & find cameras'}
           </button>
         </div>
-        {note && <p className="note">{note}</p>}
       </form>
     </section>
   )
 }
 
-const TRANSPORT_LABEL: Record<Transport, string> = {
-  'tutk': 'TUTK · local',
-  'gwell': 'Gwell · local',
-  'webrtc-kvs': 'Cloud signalling',
-  'unknown': 'Unknown',
+function Field({ label, type, value, onChange }: {
+  label: string; type: string; value: string; onChange: (v: string) => void
+}) {
+  return (
+    <label className="field">
+      <span className="label-row"><span>{label}</span></span>
+      <input type={type} autoComplete="off" spellCheck={false}
+        value={value} onChange={e => onChange(e.target.value)} />
+    </label>
+  )
 }
 
-function Cameras({ cameras, bridgeReachable, onChanged }: {
-  cameras: Camera[]; bridgeReachable: boolean; onChanged: () => void
-}) {
-  if (!bridgeReachable) {
-    return (
-      <section className="card">
-        <h2>Cameras</h2>
-        <p className="hint">Cameras appear once the bridge is running and signed in.</p>
-      </section>
-    )
+/* ------------------------------------------------------------------ step 2 */
+
+function CamerasStep({ onDone }: { onDone: () => void }) {
+  const [cams, setCams] = useState<DiscoveredCamera[] | null>(null)
+  const [sel, setSel] = useState<Record<string, boolean>>({})
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await api.cameras()
+        setCams(r.cameras)
+        setSel(Object.fromEntries(r.cameras.map(c => [c.mac, c.selected])))
+        if (r.error) setErr(r.error)
+      } catch (e) { setErr(e instanceof Error ? e.message : 'Discovery failed') }
+    })()
+  }, [])
+
+  const remote = cams?.filter(c => c.site === 'remote') ?? []
+
+  async function save() {
+    setBusy(true)
+    try { await api.selectCameras(sel); onDone() }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Save failed') }
+    finally { setBusy(false) }
   }
+
+  if (!cams) return <section className="card"><h2>Cameras</h2><p className="hint">Finding your cameras…</p></section>
+
   return (
     <section className="card">
-      <h2>Cameras <span className="count">{cameras.length}</span></h2>
-      {cameras.length === 0 && <p className="hint">No cameras discovered yet.</p>}
+      <h2>Choose cameras for this screen</h2>
+      <p className="hint">
+        Cameras on this network are selected by default. You can change any of them.
+      </p>
+      {err && <div className="banner error">{err}</div>}
+
       <ul className="cameras">
-        {cameras.map((c) => <CameraRow key={c.id} cam={c} onChanged={onChanged} />)}
+        {cams.map(c => (
+          <li key={c.mac} className={`camera ${sel[c.mac] ? '' : 'disabled'}`}>
+            <input type="checkbox" checked={!!sel[c.mac]}
+              onChange={e => setSel({ ...sel, [c.mac]: e.target.checked })} />
+            <span className="name-static">{c.name}</span>
+            <span className={`badge ${c.site === 'local' ? 'local' : 'cloud'}`}
+              title={c.site === 'local'
+                ? 'On this network — streams directly and keeps working during an internet outage.'
+                : 'At another location — this Mac cannot reach it.'}>
+              {c.site === 'local' ? 'This location' : 'Another location'}
+            </span>
+            <span className="meta">{c.model} · {c.ip}</span>
+          </li>
+        ))}
       </ul>
+
+      {remote.length > 0 && (
+        <p className="note">
+          {remote.length} camera{remote.length > 1 ? 's are' : ' is'} at a different location and
+          can't be reached from here. Install Camera Wall on a Mac at that site — the same
+          account and the same app will pick {remote.length > 1 ? 'them' : 'it'} up automatically.
+        </p>
+      )}
+
+      <div className="actions">
+        <button onClick={save} disabled={busy || !Object.values(sel).some(Boolean)}>
+          {busy ? 'Saving…' : 'Continue'}
+        </button>
+      </div>
     </section>
   )
 }
 
-function CameraRow({ cam, onChanged }: { cam: Camera; onChanged: () => void }) {
-  const [name, setName] = useState(cam.name)
-  useEffect(() => setName(cam.name), [cam.name])
+/* ------------------------------------------------------------------ step 3 */
 
-  const patch = async (p: Parameters<typeof api.updateCamera>[1]) => {
-    await api.updateCamera(cam.id, p)
-    onChanged()
+function DisplayStep({ onDone }: { onDone: () => void }) {
+  const [displays, setDisplays] = useState<Display[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await api.displays()
+        setDisplays(r.displays)
+        if (r.error) setErr(r.error)
+      } catch (e) { setErr(e instanceof Error ? e.message : 'Could not list displays') }
+    })()
+  }, [])
+
+  async function choose(id: number) {
+    setBusy(true)
+    try { await api.selectDisplay(id); onDone() }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Save failed') }
+    finally { setBusy(false) }
   }
 
+  if (!displays) return <section className="card"><h2>Display</h2><p className="hint">Looking for screens…</p></section>
+
   return (
-    <li className={`camera ${cam.enabled ? '' : 'disabled'}`}>
-      <span className={`dot ${cam.status}`} title={cam.status} aria-hidden />
-      <input
-        className="name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onBlur={() => name !== cam.name && patch({ name })}
-        aria-label={`Name for ${cam.streamName}`}
-      />
-      <span className={`badge ${cam.cloudDependent ? 'cloud' : 'local'}`}
-        title={cam.cloudDependent
-          ? 'Needs the internet for every session. Going offline during an outage is expected, not a fault.'
-          : 'Streams direct over the LAN. Survives an internet outage.'}>
-        {TRANSPORT_LABEL[cam.transport]}
-      </span>
-      <label className="toggle">
-        <input type="checkbox" checked={cam.enabled}
-          onChange={(e) => patch({ enabled: e.target.checked })} />
-        <span>Show</span>
-      </label>
-    </li>
+    <section className="card">
+      <h2>Which screen should the wall use?</h2>
+      <p className="hint">Usually the TV connected over HDMI.</p>
+      {err && <div className="banner error">{err}</div>}
+
+      <ul className="displays">
+        {displays.map(d => (
+          <li key={d.id}>
+            <button className={`display ${d.selected ? 'chosen' : ''}`}
+              disabled={busy} onClick={() => choose(d.id)}>
+              <span className="display-name">
+                {d.name}
+                {d.isBuiltin && <em> · built-in</em>}
+              </span>
+              <span className="meta">
+                {d.width}×{d.height}{d.refreshHz > 0 && ` @ ${d.refreshHz}Hz`}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {displays.length === 1 && (
+        <p className="note">
+          Only one screen is connected. If the TV isn't plugged in yet, connect it over HDMI
+          and reload this page.
+        </p>
+      )}
+    </section>
+  )
+}
+
+/* ------------------------------------------------------------------ step 4 */
+
+function ReadyStep({ status, onEdit }: { status: Status | null; onEdit: (s: Stage) => void }) {
+  return (
+    <section className="card">
+      <h2>Ready</h2>
+      <p className="hint">
+        {status?.camerasEnabled} camera{status?.camerasEnabled === 1 ? '' : 's'} configured.
+        The wall starts automatically when this Mac boots.
+      </p>
+
+      <dl className="summary">
+        <dt>Account</dt><dd>{status?.email}</dd>
+        <dt>Cameras</dt><dd>{status?.camerasEnabled} selected</dd>
+        <dt>Streaming</dt><dd>{status?.go2rtcReady ? 'Running' : 'Starting…'}</dd>
+      </dl>
+
+      <div className="actions">
+        <button onClick={() => onEdit('cameras')}>Change cameras</button>
+        <button onClick={() => onEdit('display')}>Change screen</button>
+      </div>
+
+      <p className="note">
+        To move the wall to another location, install this app on a Mac there and sign in with
+        the same account. It will find that site's cameras on its own.
+      </p>
+    </section>
   )
 }

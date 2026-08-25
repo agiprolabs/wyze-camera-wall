@@ -209,7 +209,7 @@ func TransportFor(model string) Transport {
 // Merge joins persisted settings with live bridge state into the normalized
 // model the API and the wall consume.
 func (s *Store) Merge(live []BridgeCamera) []Camera {
-	nets := localNets() // resolved once per call, not per camera
+	nets := LocalNets() // resolved once per call, not per camera
 	out := make([]Camera, 0, len(live))
 	for i, b := range live {
 		id := b.MAC

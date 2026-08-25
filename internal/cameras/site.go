@@ -26,12 +26,12 @@ const (
 	SiteUnknown Site = "unknown"
 )
 
-// localNets returns this host's IPv4 networks, excluding loopback and
+// LocalNets returns this host's IPv4 networks, excluding loopback and
 // interfaces that are down.
 //
 // Failures return nil rather than an error: classification degrades to
 // "unknown", which is a strictly better outcome than refusing to list cameras.
-func localNets() []*net.IPNet {
+func LocalNets() []*net.IPNet {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
