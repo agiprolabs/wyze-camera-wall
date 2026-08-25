@@ -191,6 +191,7 @@ mid-stream resolution changes, and server-assigned interleaved channels.
 | [BUILDING.md](docs/BUILDING.md) | toolchain, signing, release packaging |
 | [CREDENTIALS.md](docs/CREDENTIALS.md) | Wyze auth, Google sign-in, 2FA |
 | [CAMERAS.md](docs/CAMERAS.md) | transports, sites, outage behaviour |
+| [GOTCHAS.md](docs/GOTCHAS.md) | things that cost real debugging time |
 | [PLAN.md](docs/PLAN.md) | build phases and status |
 
 ## Credits
