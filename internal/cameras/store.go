@@ -52,6 +52,7 @@ type Camera struct {
 	Order          int       `json:"order"`
 	Aspect         string    `json:"aspect"` // "cover" | "contain"
 	Audio          bool      `json:"audio"`
+	Pannable       bool      `json:"pannable"`
 
 	// Site says whether this camera shares a LAN with this appliance. Remote
 	// cameras belong to another site's appliance and are not faults.
