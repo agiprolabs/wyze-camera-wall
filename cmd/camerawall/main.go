@@ -272,13 +272,18 @@ func (s *server) wall(w http.ResponseWriter, r *http.Request) {
 }
 
 // ptzRateLimit is the minimum spacing between PTZ commands to the same
-// camera. Task 2's hardware testing found the camera ignores any command
-// that arrives while it is still travelling from the last one: at 3-second
-// spacing roughly every other command landed, at 4 seconds all of them did.
-// Below that, the endpoint would return 204 for commands the camera silently
-// drops — a control that lies to the operator, and worse here because
-// nothing ever acknowledges that a pan actually happened.
-const ptzRateLimit = 4 * time.Second
+// camera. It debounces macOS key repeat — 10-15 events/sec while an arrow is
+// held — and, with the in-flight guard in ptz.Limiter, keeps at most one
+// command on the TUTK control channel at a time. That is all it is for.
+//
+// It deliberately does NOT match the camera's travel time. The camera ignores
+// any command arriving while it is still moving, so at this spacing most of a
+// held key is dropped by the hardware. That was a considered choice: a limiter
+// tuned to travel time (4s) made the control feel broken and made re-aiming
+// impractical, and the official Wyze app drops rapid presses the same way.
+// Responsiveness beats delivery guarantees here — a 204 has always meant
+// "sent", never "moved", so nothing is being promised that is now untrue.
+const ptzRateLimit = 250 * time.Millisecond
 
 // ptzLimiter is process-wide: one appliance, one set of cameras.
 var ptzLimiter = ptz.NewLimiter(ptzRateLimit)

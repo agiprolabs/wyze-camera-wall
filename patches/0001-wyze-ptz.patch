@@ -6,12 +6,12 @@ Subject: [PATCH] wyze: expose pan/tilt (K11000) over the live session
 ---
  internal/streams/producer.go |   9 +++
  internal/streams/stream.go   |  15 +++++
- internal/wyze/wyze.go        |  46 ++++++++++++++
+ internal/wyze/wyze.go        |  56 ++++++++++++++++
  pkg/tutk/dtls/conn_dtls.go   |  13 +++-
  pkg/wyze/client.go           |  81 +++++++++++++++++++++++++
  pkg/wyze/producer.go         |   6 ++
  pkg/wyze/ptz_test.go         | 113 +++++++++++++++++++++++++++++++++++
- 7 files changed, 282 insertions(+), 1 deletion(-)
+ 7 files changed, 292 insertions(+), 1 deletion(-)
  create mode 100644 pkg/wyze/ptz_test.go
 
 diff --git a/internal/streams/producer.go b/internal/streams/producer.go
@@ -72,20 +72,30 @@ index 982a16e..b089e88 100644
  }
  
  func getCloud(email string) (*wyze.Cloud, error) {
-@@ -200,3 +201,48 @@ func isAuthError(err error, target **wyze.AuthError) bool {
+@@ -200,3 +201,58 @@ func isAuthError(err error, target **wyze.AuthError) bool {
  	}
  	return false
  }
 +
-+// ptzStep is how far one directional command moves the camera, in degrees.
-+// Small enough to be a nudge, large enough to be visible on a live view.
-+const ptzStep = 10
++// How far one directional command moves the camera, in degrees. The axes get
++// different steps because their ranges differ: pan sweeps roughly 350 degrees,
++// tilt only about 180 with most of the useful range near level.
++//
++// A press has to be worth making. 10 degrees was too small to aim with — a
++// press was barely visible and re-aiming took a dozen of them. These are
++// roughly a tenth of the pan range and an eighth of the tilt range, which
++// moves the view decisively while still allowing a final small correction.
++const (
++	ptzStepPan  = 30
++	ptzStepTilt = 15
++)
 +
++// +h pans right, +v tilts up — verified on HL_PAN3 hardware.
 +var ptzDirs = map[string][2]int16{
-+	"left":  {-ptzStep, 0},
-+	"right": {ptzStep, 0},
-+	"up":    {0, ptzStep},
-+	"down":  {0, -ptzStep},
++	"left":  {-ptzStepPan, 0},
++	"right": {ptzStepPan, 0},
++	"up":    {0, ptzStepTilt},
++	"down":  {0, -ptzStepTilt},
 +}
 +
 +func apiPTZ(w http.ResponseWriter, r *http.Request) {
