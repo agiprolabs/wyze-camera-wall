@@ -1,0 +1,432 @@
+From 75db048c7b593ab9d1af055679ee35b6f3be5db1 Mon Sep 17 00:00:00 2001
+From: CameraWall <jonathan@agi.pro>
+Date: Wed, 26 Aug 2026 17:05:23 -0800
+Subject: [PATCH] wyze: expose pan/tilt (K11000) over the live session
+
+---
+ internal/streams/producer.go |   9 +++
+ internal/streams/stream.go   |  15 +++++
+ internal/wyze/wyze.go        |  46 ++++++++++++++
+ pkg/tutk/dtls/conn_dtls.go   |  13 +++-
+ pkg/wyze/client.go           |  81 +++++++++++++++++++++++++
+ pkg/wyze/producer.go         |   6 ++
+ pkg/wyze/ptz_test.go         | 113 +++++++++++++++++++++++++++++++++++
+ 7 files changed, 282 insertions(+), 1 deletion(-)
+ create mode 100644 pkg/wyze/ptz_test.go
+
+diff --git a/internal/streams/producer.go b/internal/streams/producer.go
+index 09e2dcc..6343fdf 100644
+--- a/internal/streams/producer.go
++++ b/internal/streams/producer.go
+@@ -46,6 +46,15 @@ func NewProducer(source string) *Producer {
+ 	return &Producer{url: source}
+ }
+ 
++// Conn returns the underlying connection, if the producer has been dialled.
++// p.conn is written under p.mu, so it must be read under it too.
++func (p *Producer) Conn() core.Producer {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++
++	return p.conn
++}
++
+ func (p *Producer) SetSource(s string) {
+ 	if p.template == "" {
+ 		p.url = s
+diff --git a/internal/streams/stream.go b/internal/streams/stream.go
+index 984c73e..200b838 100644
+--- a/internal/streams/stream.go
++++ b/internal/streams/stream.go
+@@ -94,6 +94,21 @@ func (s *Stream) RemoveProducer(prod core.Producer) {
+ 	s.mu.Unlock()
+ }
+ 
++// Producers returns the live producer connections. Sources that have not been
++// dialled yet are skipped.
++func (s *Stream) Producers() []core.Producer {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	conns := make([]core.Producer, 0, len(s.producers))
++	for _, producer := range s.producers {
++		if conn := producer.Conn(); conn != nil {
++			conns = append(conns, conn)
++		}
++	}
++	return conns
++}
++
+ func (s *Stream) stopProducers() {
+ 	if s.pending.Load() > 0 {
+ 		log.Trace().Msg("[streams] skip stop pending producer")
+diff --git a/internal/wyze/wyze.go b/internal/wyze/wyze.go
+index 982a16e..b089e88 100644
+--- a/internal/wyze/wyze.go
++++ b/internal/wyze/wyze.go
+@@ -37,6 +37,7 @@ func Init() {
+ 	})
+ 
+ 	api.HandleFunc("api/wyze", apiWyze)
++	api.HandleFunc("api/wyze/ptz", apiPTZ)
+ }
+ 
+ func getCloud(email string) (*wyze.Cloud, error) {
+@@ -200,3 +201,48 @@ func isAuthError(err error, target **wyze.AuthError) bool {
+ 	}
+ 	return false
+ }
++
++// ptzStep is how far one directional command moves the camera, in degrees.
++// Small enough to be a nudge, large enough to be visible on a live view.
++const ptzStep = 10
++
++var ptzDirs = map[string][2]int16{
++	"left":  {-ptzStep, 0},
++	"right": {ptzStep, 0},
++	"up":    {0, ptzStep},
++	"down":  {0, -ptzStep},
++}
++
++func apiPTZ(w http.ResponseWriter, r *http.Request) {
++	if r.Method != "POST" {
++		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
++		return
++	}
++
++	hv, ok := ptzDirs[r.URL.Query().Get("dir")]
++	if !ok {
++		http.Error(w, "bad direction", http.StatusBadRequest)
++		return
++	}
++
++	stream := streams.Get(r.URL.Query().Get("src"))
++	if stream == nil {
++		http.Error(w, "stream not found", http.StatusNotFound)
++		return
++	}
++
++	for _, prod := range stream.Producers() {
++		wp, ok := prod.(*wyze.Producer)
++		if !ok {
++			continue
++		}
++		if err := wp.PTZ(hv[0], hv[1]); err != nil {
++			http.Error(w, err.Error(), http.StatusBadGateway)
++			return
++		}
++		w.WriteHeader(http.StatusOK)
++		return
++	}
++
++	http.Error(w, "no wyze producer for stream", http.StatusNotFound)
++}
+diff --git a/pkg/tutk/dtls/conn_dtls.go b/pkg/tutk/dtls/conn_dtls.go
+index c1d5f6c..4a05e66 100644
+--- a/pkg/tutk/dtls/conn_dtls.go
++++ b/pkg/tutk/dtls/conn_dtls.go
+@@ -368,7 +368,18 @@ func (c *DTLSConn) WriteDTLS(payload []byte, channel byte) error {
+ }
+ 
+ func (c *DTLSConn) WriteIOCtrl(payload []byte) error {
+-	_, err := c.conn.Write(c.msgIOCtrl(payload))
++	// ioctl frames go over the DTLS client session, like WriteAndWaitIOCtrl.
++	// Writing them to the bare UDP socket fails with "destination address
++	// required", because that socket is unconnected.
++	c.mu.RLock()
++	conn := c.clientConn
++	c.mu.RUnlock()
++
++	if conn == nil {
++		return io.EOF
++	}
++
++	_, err := conn.Write(c.msgIOCtrl(payload))
+ 	return err
+ }
+ 
+diff --git a/pkg/wyze/client.go b/pkg/wyze/client.go
+index 0fe878e..148816c 100644
+--- a/pkg/wyze/client.go
++++ b/pkg/wyze/client.go
+@@ -47,6 +47,16 @@ const (
+ 	KCmdSetResolutionDBRes = 10053
+ 	KCmdSetResolution      = 10056
+ 	KCmdSetResolutionResp  = 10057
++
++	// SetRotaryByDegree is not acknowledged: cameras act on 11000 but never
++	// send 11001, so Rotate writes it without waiting.
++	KCmdSetRotaryByDegree     = 11000
++	KCmdSetRotaryByDegreeResp = 11001
++	// SetRotaryByAction takes a direction rather than a distance, and on real
++	// hardware it runs the axis to its mechanical stop instead of nudging it.
++	// It is encoded here for reference only; Rotate uses SetRotaryByDegree.
++	KCmdSetRotaryByAction     = 11002
++	KCmdSetRotaryByActionResp = 11003
+ )
+ 
+ type Client struct {
+@@ -64,6 +74,8 @@ type Client struct {
+ 	closed  bool
+ 	closeMu sync.Mutex
+ 
++	ctrlMu sync.Mutex // serialises ioctl writes; PTZ can race SetResolution
++
+ 	hasAudio    bool
+ 	hasIntercom bool
+ 
+@@ -145,6 +157,9 @@ func (c *Client) GetBackchannelCodec() (codecID byte, sampleRate uint32, channel
+ }
+ 
+ func (c *Client) SetResolution(quality byte) error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
+ 	var frameSize uint8
+ 	var bitrate uint16
+ 
+@@ -190,18 +205,27 @@ func (c *Client) SetResolution(quality byte) error {
+ }
+ 
+ func (c *Client) StartVideo() error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
+ 	k10010 := c.buildK10010(MediaTypeVideo, true)
+ 	_, err := c.conn.WriteAndWaitIOCtrl(k10010, c.matchHL(KCmdControlChannelResp), 5*time.Second)
+ 	return err
+ }
+ 
+ func (c *Client) StartAudio() error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
+ 	k10010 := c.buildK10010(MediaTypeAudio, true)
+ 	_, err := c.conn.WriteAndWaitIOCtrl(k10010, c.matchHL(KCmdControlChannelResp), 5*time.Second)
+ 	return err
+ }
+ 
+ func (c *Client) StartIntercom() error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
+ 	if c.conn == nil {
+ 		return fmt.Errorf("connection is nil")
+ 	}
+@@ -223,6 +247,9 @@ func (c *Client) StartIntercom() error {
+ }
+ 
+ func (c *Client) StopIntercom() error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
+ 	if c.conn == nil || !c.conn.IsBackchannelReady() {
+ 		return nil
+ 	}
+@@ -233,6 +260,25 @@ func (c *Client) StopIntercom() error {
+ 	return c.conn.AVServStop()
+ }
+ 
++// Rotate moves a pan/tilt camera by h degrees horizontally and v degrees
++// vertically; negative values reverse the axis. Safe to call while streaming:
++// the command rides the control channel of the existing session.
++//
++// This uses SetRotaryByDegree rather than SetRotaryByAction because the latter
++// takes only a direction and runs the axis to its mechanical stop, which makes
++// a single keypress unbounded. The camera does not acknowledge 11000, so the
++// command is written without waiting; a nil error means "sent", not "moved".
++func (c *Client) Rotate(h, v int16) error {
++	c.ctrlMu.Lock()
++	defer c.ctrlMu.Unlock()
++
++	if c.conn == nil {
++		return fmt.Errorf("connection is nil")
++	}
++
++	return c.conn.WriteIOCtrl(c.buildK11000(h, v, 5))
++}
++
+ func (c *Client) ReadPacket() (*tutk.Packet, error) {
+ 	return c.conn.AVRecvFrameData()
+ }
+@@ -461,6 +507,41 @@ func (c *Client) buildK10056(frameSize uint8, bitrate uint16) []byte {
+ 	return b
+ }
+ 
++// buildK11000 encodes SetRotaryByDegree: horizontal and vertical travel in
++// signed degrees (negative reverses the axis), speed 1..9 (the Wyze app sends
++// 5). Header layout matches buildK10056 — 16-byte HL header, payload at
++// b[16:], packed as two little-endian int16 then the speed byte.
++func (c *Client) buildK11000(h, v int16, speed byte) []byte {
++	if speed < 1 || speed > 9 {
++		speed = 5
++	}
++	b := make([]byte, 21)
++	copy(b, "HL")                                               // magic
++	b[2] = 5                                                    // version
++	binary.LittleEndian.PutUint16(b[4:], KCmdSetRotaryByDegree) // 11000
++	binary.LittleEndian.PutUint16(b[6:], 5)                     // payload len
++	binary.LittleEndian.PutUint16(b[16:], uint16(h))            // horizontal degrees
++	binary.LittleEndian.PutUint16(b[18:], uint16(v))            // vertical degrees
++	b[20] = speed                                               // speed
++	return b
++}
++
++// buildK11002 encodes SetRotaryByAction: horizontal 1=left 2=right,
++// vertical 1=up 2=down, speed 1..9 (the Wyze app sends 5). Header layout
++// matches buildK10056 — 16-byte HL header, payload at b[16:].
++func (c *Client) buildK11002(h, v, speed byte) []byte {
++	if speed < 1 || speed > 9 {
++		speed = 5
++	}
++	b := make([]byte, 19)
++	copy(b, "HL")                                               // magic
++	b[2] = 5                                                    // version
++	binary.LittleEndian.PutUint16(b[4:], KCmdSetRotaryByAction) // 11002
++	binary.LittleEndian.PutUint16(b[6:], 3)                     // payload len
++	b[16], b[17], b[18] = h, v, speed                           // horizontal, vertical, speed
++	return b
++}
++
+ func (c *Client) parseK10001(data []byte) (challenge []byte, status byte, err error) {
+ 	if c.verbose {
+ 		fmt.Printf("[Wyze] parseK10001: received %d bytes\n", len(data))
+diff --git a/pkg/wyze/producer.go b/pkg/wyze/producer.go
+index 16219c4..391b501 100644
+--- a/pkg/wyze/producer.go
++++ b/pkg/wyze/producer.go
+@@ -63,6 +63,12 @@ func NewProducer(rawURL string) (*Producer, error) {
+ 	return prod, nil
+ }
+ 
++// PTZ moves the camera by h/v degrees. Errors are returned, never fatal to the
++// stream.
++func (p *Producer) PTZ(h, v int16) error {
++	return p.client.Rotate(h, v)
++}
++
+ func (p *Producer) Start() error {
+ 	for {
+ 		if p.client.verbose {
+diff --git a/pkg/wyze/ptz_test.go b/pkg/wyze/ptz_test.go
+new file mode 100644
+index 0000000..3ff2aad
+--- /dev/null
++++ b/pkg/wyze/ptz_test.go
+@@ -0,0 +1,113 @@
++package wyze
++
++import (
++	"bytes"
++	"testing"
++)
++
++// Golden bytes: 16-byte HL header + 3-byte payload, matching the K11002
++// encoding in docker-wyze-bridge (horizontal, vertical, speed).
++func TestBuildK11002(t *testing.T) {
++	c := &Client{}
++	tests := []struct {
++		name    string
++		h, v    byte
++		wantPay [3]byte
++	}{
++		{"left", 1, 0, [3]byte{1, 0, 5}},
++		{"right", 2, 0, [3]byte{2, 0, 5}},
++		{"up", 0, 1, [3]byte{0, 1, 5}},
++		{"down", 0, 2, [3]byte{0, 2, 5}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			b := c.buildK11002(tt.h, tt.v, 5)
++			if len(b) != 19 {
++				t.Fatalf("length = %d, want 19", len(b))
++			}
++			if !bytes.Equal(b[:2], []byte("HL")) {
++				t.Errorf("magic = %q, want HL", b[:2])
++			}
++			if b[2] != 5 {
++				t.Errorf("version = %d, want 5", b[2])
++			}
++			if got := uint16(b[4]) | uint16(b[5])<<8; got != KCmdSetRotaryByAction {
++				t.Errorf("cmd = %d, want %d", got, KCmdSetRotaryByAction)
++			}
++			if got := uint16(b[6]) | uint16(b[7])<<8; got != 3 {
++				t.Errorf("payload len = %d, want 3", got)
++			}
++			if got := [3]byte{b[16], b[17], b[18]}; got != tt.wantPay {
++				t.Errorf("payload = %v, want %v", got, tt.wantPay)
++			}
++		})
++	}
++}
++
++func TestBuildK11002ClampsSpeed(t *testing.T) {
++	c := &Client{}
++	// docker-wyze-bridge clamps out-of-range speed to 5.
++	if b := c.buildK11002(1, 0, 0); b[18] != 5 {
++		t.Errorf("speed 0 -> %d, want 5", b[18])
++	}
++	if b := c.buildK11002(1, 0, 12); b[18] != 5 {
++		t.Errorf("speed 12 -> %d, want 5", b[18])
++	}
++}
++
++// Golden bytes: 16-byte HL header + 5-byte payload, matching the K11000
++// encoding in docker-wyze-bridge — pack("<hhB", horizontal, vertical, speed).
++func TestBuildK11000(t *testing.T) {
++	c := &Client{}
++	tests := []struct {
++		name    string
++		h, v    int16
++		wantPay [5]byte
++	}{
++		{"right", 10, 0, [5]byte{0x0a, 0x00, 0x00, 0x00, 5}},
++		{"left", -10, 0, [5]byte{0xf6, 0xff, 0x00, 0x00, 5}},
++		{"up", 0, 10, [5]byte{0x00, 0x00, 0x0a, 0x00, 5}},
++		{"down", 0, -10, [5]byte{0x00, 0x00, 0xf6, 0xff, 5}},
++		{"both negative", -300, -45, [5]byte{0xd4, 0xfe, 0xd3, 0xff, 5}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			b := c.buildK11000(tt.h, tt.v, 5)
++			if len(b) != 21 {
++				t.Fatalf("length = %d, want 21", len(b))
++			}
++			if !bytes.Equal(b[:2], []byte("HL")) {
++				t.Errorf("magic = %q, want HL", b[:2])
++			}
++			if b[2] != 5 {
++				t.Errorf("version = %d, want 5", b[2])
++			}
++			if got := uint16(b[4]) | uint16(b[5])<<8; got != KCmdSetRotaryByDegree {
++				t.Errorf("cmd = %d, want %d", got, KCmdSetRotaryByDegree)
++			}
++			if got := uint16(b[6]) | uint16(b[7])<<8; got != 5 {
++				t.Errorf("payload len = %d, want 5", got)
++			}
++			if got := [5]byte{b[16], b[17], b[18], b[19], b[20]}; got != tt.wantPay {
++				t.Errorf("payload = % x, want % x", got, tt.wantPay)
++			}
++			// The two degree fields must round-trip as signed int16.
++			if got := int16(uint16(b[16]) | uint16(b[17])<<8); got != tt.h {
++				t.Errorf("horizontal = %d, want %d", got, tt.h)
++			}
++			if got := int16(uint16(b[18]) | uint16(b[19])<<8); got != tt.v {
++				t.Errorf("vertical = %d, want %d", got, tt.v)
++			}
++		})
++	}
++}
++
++func TestBuildK11000ClampsSpeed(t *testing.T) {
++	c := &Client{}
++	if b := c.buildK11000(10, 0, 0); b[20] != 5 {
++		t.Errorf("speed 0 -> %d, want 5", b[20])
++	}
++	if b := c.buildK11000(10, 0, 12); b[20] != 5 {
++		t.Errorf("speed 12 -> %d, want 5", b[20])
++	}
++}
+-- 
+2.50.1 (Apple Git-155)
+
