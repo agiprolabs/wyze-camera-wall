@@ -173,6 +173,12 @@ func (c *Client) RemoveStream(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/api/streams?"+q.Encode())
 }
 
+// PTZ nudges a camera one step. dir is left|right|up|down.
+func (c *Client) PTZ(ctx context.Context, stream, dir string) error {
+	q := url.Values{"src": {stream}, "dir": {dir}}
+	return c.do(ctx, http.MethodPost, "/api/wyze/ptz?"+q.Encode())
+}
+
 // --- helpers ---------------------------------------------------------------
 
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {

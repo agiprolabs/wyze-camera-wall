@@ -31,8 +31,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jonathanowens/camerawall/internal/cameras"
 	"github.com/jonathanowens/camerawall/internal/go2rtc"
 	"github.com/jonathanowens/camerawall/internal/keychain"
+	"github.com/jonathanowens/camerawall/internal/ptz"
 	"github.com/jonathanowens/camerawall/internal/setup"
 )
 
@@ -95,7 +97,8 @@ func main() {
 	mux.HandleFunc("POST /api/cameras", s.auth(s.selectCameras))
 	mux.HandleFunc("GET /api/displays", s.auth(s.displays))
 	mux.HandleFunc("POST /api/displays", s.auth(s.selectDisplay))
-	mux.HandleFunc("GET /api/wall", s.wall) // consumed by the display app
+	mux.HandleFunc("GET /api/wall", s.wall)             // consumed by the display app
+	mux.HandleFunc("POST /api/cameras/{id}/ptz", s.ptz) // consumed by the display app
 	mux.Handle("/", s.static())
 
 	srv := &http.Server{
@@ -266,6 +269,76 @@ func (s *server) wall(w http.ResponseWriter, r *http.Request) {
 		"displayId": s.svc.Settings().DisplayID,
 		"ready":     s.svc.Stage(r.Context()) == setup.StageReady,
 	})
+}
+
+// ptzRateLimit is the minimum spacing between PTZ commands to the same
+// camera. Task 2's hardware testing found the camera ignores any command
+// that arrives while it is still travelling from the last one: at 3-second
+// spacing roughly every other command landed, at 4 seconds all of them did.
+// Below that, the endpoint would return 204 for commands the camera silently
+// drops — a control that lies to the operator, and worse here because
+// nothing ever acknowledges that a pan actually happened.
+const ptzRateLimit = 4 * time.Second
+
+// ptzLimiter is process-wide: one appliance, one set of cameras.
+var ptzLimiter = ptz.NewLimiter(ptzRateLimit)
+
+// ptz relays a directional nudge to go2rtc for one camera.
+//
+// This is fire-and-forget: go2rtc's PTZ call returns in a few milliseconds
+// and the camera never acknowledges a rotate, so a 204 here means "sent",
+// never "moved". A dropped or failed command must not surface as an error on
+// the wall or disturb the stream — it is logged and swallowed.
+func (s *server) ptz(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var body struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	switch body.Dir {
+	case "left", "right", "up", "down":
+	default:
+		http.Error(w, "bad direction", http.StatusBadRequest)
+		return
+	}
+
+	var cam *cameras.Camera
+	for _, c := range s.svc.WallCameras() {
+		if c.ID == id {
+			cc := c
+			cam = &cc
+			break
+		}
+	}
+	if cam == nil {
+		http.Error(w, "unknown camera", http.StatusNotFound)
+		return
+	}
+	if !cam.Pannable {
+		http.Error(w, "camera does not pan", http.StatusNotImplemented)
+		return
+	}
+
+	if !ptzLimiter.Begin(id) {
+		w.WriteHeader(http.StatusConflict) // dropped, deliberately not queued
+		return
+	}
+	defer ptzLimiter.End(id)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	if err := s.svc.Client.PTZ(ctx, cam.StreamName, body.Dir); err != nil {
+		// Logged and dropped. A failed pan must never disturb the stream.
+		log.Printf("ptz %s %s: %v", id, body.Dir, err)
+		http.Error(w, "camera command failed", http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- plumbing -------------------------------------------------------------------
