@@ -28,11 +28,22 @@ manifest fails to link. `scripts/build-app.sh` sidesteps that entirely.
 ./scripts/package.sh     # optional: release archive
 ```
 
-`build-app.sh` fetches the pinned go2rtc release, builds the control plane,
-display tool, RTSP probe and app, verifies every binary is arm64, and assembles
-the bundle. `fetch-go2rtc.sh` pins the version rather than tracking latest: an
-upstream release should not change streaming behaviour on an appliance without
-someone deciding to.
+`build-app.sh` fetches go2rtc, builds the control plane, display tool, RTSP
+probe and app, verifies every binary is arm64, and assembles the bundle.
+`fetch-go2rtc.sh` pins the version rather than tracking latest: an upstream
+release should not change streaming behaviour on an appliance without someone
+deciding to.
+
+### go2rtc is built from source
+
+go2rtc is built from the pinned `v1.9.14` source tag rather than downloaded as
+a release binary, with any patches in `patches/` applied before compiling.
+This lets Camera Wall carry its own patches (starting with pan/tilt support
+over the live TUTK session) instead of depending on upstream shipping them.
+Building requires Go 1.24+; the first build downloads go2rtc's full module
+graph and can take several minutes — subsequent builds are fast.
+`go2rtc-provenance.json` records the source tag and the SHA-256 of each
+applied patch.
 
 ## Release archive
 
@@ -57,10 +68,11 @@ the update procedure.
 
 ## Upstream dependency
 
-go2rtc publishes official macOS arm64 builds, so this is a supported
-configuration — unlike earlier versions of this project, which ran
-docker-wyze-bridge outside its container.
+go2rtc is MIT-licensed and builds cleanly from source on macOS arm64, so this
+is a supported configuration — unlike earlier versions of this project, which
+ran docker-wyze-bridge outside its container.
 
 Treat a go2rtc version bump as a platform change: rebuild, re-verify
-architecture, and re-test streams before deploying. `fetch-go2rtc.sh` records
-the version and checksum in `go2rtc-provenance.json`.
+architecture, re-apply and re-verify `patches/`, and re-test streams before
+deploying. `fetch-go2rtc.sh` records the source tag and the SHA-256 of each
+applied patch in `go2rtc-provenance.json`.
