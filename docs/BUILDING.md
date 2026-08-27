@@ -6,7 +6,7 @@
 Apple Silicon Mac        arm64 only; a Rosetta build is refused
 macOS 14+
 Xcode Command Line Tools xcode-select --install
-Go 1.24+                 brew install go       (control plane)
+Go 1.25+                 brew install go       (control plane)
 Node 20+                 brew install node     (dashboard)
 (no ffmpeg needed)
 ```
@@ -29,10 +29,12 @@ manifest fails to link. `scripts/build-app.sh` sidesteps that entirely.
 ```
 
 `build-app.sh` fetches go2rtc, builds the control plane, display tool, RTSP
-probe and app, verifies every binary is arm64, and assembles the bundle.
-`fetch-go2rtc.sh` pins the version rather than tracking latest: an upstream
-release should not change streaming behaviour on an appliance without someone
-deciding to.
+probe and app, verifies the assembled `CameraWall.app` binary is arm64
+(and refuses a Rosetta build), and assembles the bundle. `fetch-go2rtc.sh`
+pins the version rather than tracking latest and separately verifies the
+go2rtc binary it builds is arm64: an upstream release should not change
+streaming behaviour on an appliance without someone deciding to, and a stray
+`GOARCH` in the environment should not silently ship an x86_64 binary.
 
 ### go2rtc is built from source
 
@@ -40,7 +42,7 @@ go2rtc is built from the pinned `v1.9.14` source tag rather than downloaded as
 a release binary, with any patches in `patches/` applied before compiling.
 This lets Camera Wall carry its own patches (starting with pan/tilt support
 over the live TUTK session) instead of depending on upstream shipping them.
-Building requires Go 1.24+; the first build downloads go2rtc's full module
+Building requires Go 1.25+; the first build downloads go2rtc's full module
 graph and can take several minutes — subsequent builds are fast.
 `go2rtc-provenance.json` records the source tag and the SHA-256 of each
 applied patch.

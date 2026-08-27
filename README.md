@@ -55,6 +55,14 @@ internet.
   move the camera itself: 30° per press left/right, 15° per press up/down.
   Fixed cameras ignore the same keys entirely.
 
+  > **Upgrading an existing install?** Whether a camera can pan is recorded
+  > when it is first selected. If you installed Camera Wall before this
+  > feature existed, every camera is stuck at "does not pan" until you open
+  > the setup dashboard at `http://127.0.0.1:5081` **once** after upgrading and
+  > revisit the Cameras step (the "Change cameras" button on an already
+  > configured install) — that re-scan is what picks up pan/tilt support per
+  > camera. Until you do, the arrow keys do nothing on that camera, silently.
+
 ## Requirements
 
 | | |

@@ -173,7 +173,9 @@ func (c *Client) RemoveStream(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/api/streams?"+q.Encode())
 }
 
-// PTZ nudges a camera one step. dir is left|right|up|down.
+// PTZ sends a one-step directional command to a camera. dir is
+// left|right|up|down. The camera never acknowledges a rotate, so a nil error
+// here means the command was sent, not that the camera moved.
 func (c *Client) PTZ(ctx context.Context, stream, dir string) error {
 	q := url.Values{"src": {stream}, "dir": {dir}}
 	return c.do(ctx, http.MethodPost, "/api/wyze/ptz?"+q.Encode())

@@ -22,6 +22,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -294,7 +295,25 @@ var ptzLimiter = ptz.NewLimiter(ptzRateLimit)
 // and the camera never acknowledges a rotate, so a 204 here means "sent",
 // never "moved". A dropped or failed command must not surface as an error on
 // the wall or disturb the stream — it is logged and swallowed.
+//
+// Unlike /api/wall, this endpoint actuates physical hardware, so it stays
+// unauthenticated (the display app holds no setup token) but is not left
+// wide open: without a Content-Type/Origin check, {"dir":"left"} sent as
+// text/plain is a CORS "simple request" that needs no preflight, so any web
+// page the operator's browser visits could silently re-aim their cameras.
+// Requiring application/json forces a preflight for cross-origin callers,
+// and the Origin check below closes the rest of the gap. The Swift app sends
+// no Origin header at all, so an absent Origin must stay allowed.
 func (s *server) ptz(w http.ResponseWriter, r *http.Request) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://127.0.0.1:5081" && origin != "http://localhost:5081" {
+		http.Error(w, "forbidden origin", http.StatusForbidden)
+		return
+	}
+
 	id := r.PathValue("id")
 
 	var body struct {

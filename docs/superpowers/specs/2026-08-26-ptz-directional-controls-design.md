@@ -227,6 +227,10 @@ decision — deliberately not bundled here.
 
 ## Rollback
 
-Revert `fetch-go2rtc.sh` to the download path and drop the patch. The
-camerawall endpoint and Swift arrow handling become inert (501 for every
-camera) rather than broken.
+Revert `fetch-go2rtc.sh` to the download path and drop the patch. `Pannable`
+is derived from the camera model, not from the patch, so pannable cameras are
+still marked pannable and the camerawall endpoint still accepts their
+requests — it just calls a stock go2rtc that no longer has `/api/wyze/ptz`,
+so every press gets a 502 back from camerawall (and a log line) instead of a
+501. The wall stays visually inert either way, which is what matters: no
+frames are lost and no camera moves.

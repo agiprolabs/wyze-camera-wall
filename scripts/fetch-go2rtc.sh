@@ -63,18 +63,28 @@ done
 shopt -u nullglob
 
 log "building go2rtc (this pulls the full module graph on first run)"
-( cd "$tmp/src" && CGO_ENABLED=0 go build -trimpath -o "$OUT/go2rtc" . ) \
+( cd "$tmp/src" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT/go2rtc" . ) \
   || die "go build failed"
+
+# A stray GOARCH in the environment (or one slipping in from a future edit
+# above) would otherwise silently produce an x86_64 binary that install.sh
+# happily installs on this Apple-Silicon-only appliance. Verify the output
+# for real rather than trusting the flags we just passed.
+archs="$(lipo -archs "$OUT/go2rtc")"
+[[ "$archs" == *arm64* ]] || die "built $archs, expected arm64"
+
+sha256="$(shasum -a 256 "$OUT/go2rtc" | cut -d' ' -f1)"
 
 patches_json=""
 if [[ ${#applied[@]} -gt 0 ]]; then
   patches_json="$(printf '"%s",' "${applied[@]}" | sed 's/,$//')"
 fi
 
-printf '{\n  "tag": "v%s",\n  "source": "%s",\n  "patches": [%s],\n  "builtAt": "%s"\n}\n' \
+printf '{\n  "tag": "v%s",\n  "source": "%s",\n  "patches": [%s],\n  "builtAt": "%s",\n  "sha256": "%s",\n  "license": "MIT"\n}\n' \
   "$VERSION" "$SRC_URL" \
   "$patches_json" \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  "$sha256" \
   > "$OUT/go2rtc-provenance.json"
 
 log "go2rtc v$VERSION built from source"
