@@ -27,6 +27,14 @@ Also:     www/video-rtc.js, embedded in the bridge's own web UI
 
 MIT permits redistribution with the copyright notice retained.
 
+**Built from v1.9.14 with local patches applied**, not the stock release:
+[`patches/0001-wyze-ptz.patch`](patches/0001-wyze-ptz.patch) adds a pan/tilt
+command over an already-open Wyze P2P session, which upstream does not
+expose. The patch modifies only files already under go2rtc's MIT licence and
+carries no separate licence of its own — the licence term above still
+governs the whole binary. See `scripts/fetch-go2rtc.sh` for how the patch is
+applied at build time.
+
 ## FFmpeg — not bundled
 
 Releases ship no FFmpeg binary and Camera Wall does not require one. Nothing in
