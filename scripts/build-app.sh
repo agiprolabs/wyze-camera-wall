@@ -26,7 +26,7 @@ APP_SOURCES=("$ROOT"/Sources/CameraWallApp/*.swift)
 
 mkdir -p "$BUILD/bin"
 
-# --- go2rtc: downloaded, not built -------------------------------------------
+# --- go2rtc: built from patched source, not downloaded as a release ---------
 
 if [[ ! -x "$BUILD/bin/go2rtc" ]]; then
   log "fetching go2rtc"

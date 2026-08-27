@@ -22,6 +22,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -31,8 +32,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jonathanowens/camerawall/internal/cameras"
 	"github.com/jonathanowens/camerawall/internal/go2rtc"
 	"github.com/jonathanowens/camerawall/internal/keychain"
+	"github.com/jonathanowens/camerawall/internal/ptz"
 	"github.com/jonathanowens/camerawall/internal/setup"
 )
 
@@ -95,7 +98,8 @@ func main() {
 	mux.HandleFunc("POST /api/cameras", s.auth(s.selectCameras))
 	mux.HandleFunc("GET /api/displays", s.auth(s.displays))
 	mux.HandleFunc("POST /api/displays", s.auth(s.selectDisplay))
-	mux.HandleFunc("GET /api/wall", s.wall) // consumed by the display app
+	mux.HandleFunc("GET /api/wall", s.wall)             // consumed by the display app
+	mux.HandleFunc("POST /api/cameras/{id}/ptz", s.ptz) // consumed by the display app
 	mux.Handle("/", s.static())
 
 	srv := &http.Server{
@@ -266,6 +270,99 @@ func (s *server) wall(w http.ResponseWriter, r *http.Request) {
 		"displayId": s.svc.Settings().DisplayID,
 		"ready":     s.svc.Stage(r.Context()) == setup.StageReady,
 	})
+}
+
+// ptzRateLimit is the minimum spacing between PTZ commands to the same
+// camera. It debounces macOS key repeat — 10-15 events/sec while an arrow is
+// held — and, with the in-flight guard in ptz.Limiter, keeps at most one
+// command on the TUTK control channel at a time. That is all it is for.
+//
+// It deliberately does NOT match the camera's travel time. The camera ignores
+// any command arriving while it is still moving, so at this spacing most of a
+// held key is dropped by the hardware. That was a considered choice: a limiter
+// tuned to travel time (4s) made the control feel broken and made re-aiming
+// impractical, and the official Wyze app drops rapid presses the same way.
+// Responsiveness beats delivery guarantees here — a 204 has always meant
+// "sent", never "moved", so nothing is being promised that is now untrue.
+const ptzRateLimit = 250 * time.Millisecond
+
+// ptzLimiter is process-wide: one appliance, one set of cameras.
+var ptzLimiter = ptz.NewLimiter(ptzRateLimit)
+
+// ptz relays a directional nudge to go2rtc for one camera.
+//
+// This is fire-and-forget: go2rtc's PTZ call returns in a few milliseconds
+// and the camera never acknowledges a rotate, so a 204 here means "sent",
+// never "moved". A dropped or failed command must not surface as an error on
+// the wall or disturb the stream — it is logged and swallowed.
+//
+// Unlike /api/wall, this endpoint actuates physical hardware, so it stays
+// unauthenticated (the display app holds no setup token) but is not left
+// wide open: without a Content-Type/Origin check, {"dir":"left"} sent as
+// text/plain is a CORS "simple request" that needs no preflight, so any web
+// page the operator's browser visits could silently re-aim their cameras.
+// Requiring application/json forces a preflight for cross-origin callers,
+// and the Origin check below closes the rest of the gap. The Swift app sends
+// no Origin header at all, so an absent Origin must stay allowed.
+func (s *server) ptz(w http.ResponseWriter, r *http.Request) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://127.0.0.1:5081" && origin != "http://localhost:5081" {
+		http.Error(w, "forbidden origin", http.StatusForbidden)
+		return
+	}
+
+	id := r.PathValue("id")
+
+	var body struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	switch body.Dir {
+	case "left", "right", "up", "down":
+	default:
+		http.Error(w, "bad direction", http.StatusBadRequest)
+		return
+	}
+
+	var cam *cameras.Camera
+	for _, c := range s.svc.WallCameras() {
+		if c.ID == id {
+			cc := c
+			cam = &cc
+			break
+		}
+	}
+	if cam == nil {
+		http.Error(w, "unknown camera", http.StatusNotFound)
+		return
+	}
+	if !cam.Pannable {
+		http.Error(w, "camera does not pan", http.StatusNotImplemented)
+		return
+	}
+
+	if !ptzLimiter.Begin(id) {
+		w.WriteHeader(http.StatusConflict) // dropped, deliberately not queued
+		return
+	}
+	defer ptzLimiter.End(id)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	if err := s.svc.Client.PTZ(ctx, cam.StreamName, body.Dir); err != nil {
+		// Logged and dropped. A failed pan must never disturb the stream.
+		log.Printf("ptz %s %s: %v", id, body.Dir, err)
+		http.Error(w, "camera command failed", http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- plumbing -------------------------------------------------------------------

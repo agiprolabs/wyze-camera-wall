@@ -51,6 +51,17 @@ internet.
   failing camera never disturbs another
 - **Starts itself** — launchd-supervised, returns after crash, reboot or power cut
 - **TV-first** — arrows select, Enter fullscreens, Escape returns
+- **Pan/tilt from the couch** — on a fullscreened pan-capable camera, arrows
+  move the camera itself: 30° per press left/right, 15° per press up/down.
+  Fixed cameras ignore the same keys entirely.
+
+  > **Upgrading an existing install?** Whether a camera can pan is recorded
+  > when it is first selected. If you installed Camera Wall before this
+  > feature existed, every camera is stuck at "does not pan" until you open
+  > the setup dashboard at `http://127.0.0.1:5081` **once** after upgrading and
+  > revisit the Cameras step (the "Change cameras" button on an already
+  > configured install) — that re-scan is what picks up pan/tilt support per
+  > camera. Until you do, the arrow keys do nothing on that camera, silently.
 
 ## Requirements
 
@@ -157,6 +168,14 @@ Three things that look like faults and are not:
   feed [Frigate](https://frigate.video/) if you want recording and detection.
 - **Apple Silicon only.**
 - **Not burned in.** Longest verified run is hours, not days.
+- **Pan/tilt only on TUTK pan models** (verified on Wyze Cam Pan v3). No
+  presets, cruise points, or motion tracking — just the four directions.
+  Commands are rate-limited to 250ms and the camera itself ignores a press
+  that arrives while it is still moving from the last one, so holding a key
+  drops most of the repeats rather than queuing them — deliberately, so the
+  camera never lags behind where you stopped pressing. A press is *sent*,
+  never *confirmed*: nothing in the TUTK protocol acknowledges movement, so
+  there is no feedback if the camera is jammed or at a hard stop.
 
 ## Security
 
@@ -183,6 +202,14 @@ to be fixable from somewhere other than itself.
 The RTSP client is written from scratch — AVFoundation cannot play RTSP — and
 handles the parts that actually break: FU-A fragment reassembly, sequence gaps,
 mid-stream resolution changes, and server-assigned interleaved channels.
+
+The bundled `go2rtc` is **patched, not stock**: upstream has no way to send a
+pan/tilt command over an already-open Wyze P2P session, so
+[`patches/0001-wyze-ptz.patch`](patches/0001-wyze-ptz.patch) adds one, applied
+by `scripts/fetch-go2rtc.sh` at build time. See
+[the design spec](docs/superpowers/specs/2026-08-26-ptz-directional-controls-design.md)
+for why, and `internal/ptz` for the rate limiter that sits in front of it on
+the Camera Wall side.
 
 ## Documentation
 

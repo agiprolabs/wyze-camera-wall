@@ -156,6 +156,21 @@ final class WallViewController: NSViewController {
 
     override func keyDown(with event: NSEvent) {
         let columns = max(gridColumns, 1)
+
+        // In fullscreen the arrows drive the camera, not the selection.
+        if fullscreenIndex != nil {
+            switch event.keyCode {
+            case 123: pan("left")
+            case 124: pan("right")
+            case 126: pan("up")
+            case 125: pan("down")
+            case 36, 76: toggleFullscreen()
+            case 53: exitFullscreen()
+            default: super.keyDown(with: event)
+            }
+            return
+        }
+
         switch event.keyCode {
         case 123: move(by: -1)                      // ←
         case 124: move(by: 1)                       // →
@@ -173,24 +188,40 @@ final class WallViewController: NSViewController {
         relayout()
     }
 
+    private func pan(_ dir: String) {
+        guard let index = fullscreenIndex, index < tiles.count else { return }
+        let camera = tiles[index].camera
+        guard camera.pannable == true else { return }  // fixed cameras: silent no-op
+
+        // Someone is actively adjusting this camera; don't yank it back to the
+        // grid mid-pan.
+        restartFullscreenTimer()
+
+        Task { await config.ptz(cameraID: camera.id, dir: dir) }
+    }
+
     private func toggleFullscreen() {
         guard !tiles.isEmpty else { return }
         if fullscreenIndex == nil {
             fullscreenIndex = focusedIndex
             // Auto-return so a tile left fullscreen by a passer-by does not
             // silently hide the rest of the wall indefinitely.
-            if fullscreenTimeout > 0 {
-                fullscreenTimer?.invalidate()
-                fullscreenTimer = Timer.scheduledTimer(withTimeInterval: fullscreenTimeout,
-                                                       repeats: false) { [weak self] _ in
-                    Task { @MainActor in self?.exitFullscreen() }
-                }
-            }
+            restartFullscreenTimer()
         } else {
             exitFullscreen()
             return
         }
         relayout()
+    }
+
+    private func restartFullscreenTimer() {
+        fullscreenTimer?.invalidate()
+        fullscreenTimer = nil
+        guard fullscreenTimeout > 0, fullscreenIndex != nil else { return }
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: fullscreenTimeout,
+                                               repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.exitFullscreen() }
+        }
     }
 
     private func exitFullscreen() {

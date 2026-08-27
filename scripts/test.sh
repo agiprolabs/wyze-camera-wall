@@ -12,6 +12,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/.build/test"
 mkdir -p "$OUT"
 
+echo "==> go test"
+( cd "$ROOT" && go test ./... )
+
 # Sources under test, plus the harness. The harness re-declares nothing, so the
 # kit's internals are visible without needing @testable.
 SOURCES=(

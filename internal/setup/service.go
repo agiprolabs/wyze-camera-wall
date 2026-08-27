@@ -48,6 +48,7 @@ type CameraSelection struct {
 	MAC        string `json:"mac"`
 	StreamName string `json:"streamName"`
 	Name       string `json:"name"`
+	Model      string `json:"model"`
 	Enabled    bool   `json:"enabled"`
 	Order      int    `json:"order"`
 	Aspect     string `json:"aspect"`
@@ -229,6 +230,22 @@ func (s *Service) Discover(ctx context.Context) ([]DiscoveredCamera, error) {
 		out = append(out, cam)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Order < out[j].Order })
+
+	// Backfill the model for installs configured before Pannable existed.
+	// Those settings.json entries have no model, so those cameras would never
+	// pan until the operator re-runs setup. Silent because it costs nothing to
+	// get right and nothing to notice if skipped.
+	s.mu.Lock()
+	for _, src := range sources {
+		model, mac, _ := src.Parts()
+		if sel, ok := s.settings.Cameras[mac]; ok && sel.Model == "" && model != "" {
+			sel.Model = model
+			s.settings.Cameras[mac] = sel
+		}
+	}
+	s.mu.Unlock()
+	_ = s.save() // best-effort: a failed backfill costs pannability, not correctness
+
 	return out, nil
 }
 
@@ -249,12 +266,13 @@ func (s *Service) SelectCameras(ctx context.Context, selected map[string]bool) e
 	order := 0
 	wanted := map[string]bool{}
 	for _, src := range sources {
-		_, mac, _ := src.Parts()
+		model, mac, _ := src.Parts()
 		name := go2rtc.StreamName(src.Name)
 		on := selected[mac]
 
 		s.settings.Cameras[mac] = CameraSelection{
 			MAC: mac, StreamName: name, Name: strings.TrimSpace(src.Name),
+			Model:   model,
 			Enabled: on, Order: order, Aspect: "cover",
 		}
 		if on {
@@ -368,6 +386,9 @@ func (s *Service) WallCameras() []cameras.Camera {
 			Order:      c.Order,
 			Aspect:     orDefault(c.Aspect, "cover"),
 			RTSPPath:   go2rtc.StreamURL(c.StreamName),
+			// Derived on every read, never stored — an allowlist change takes
+			// effect on the next /api/wall fetch without re-running setup.
+			Pannable: cameras.Pannable(c.Model),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Order < out[j].Order })

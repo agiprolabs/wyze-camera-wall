@@ -47,6 +47,17 @@ not whether there is a path to speak it over.
 liveness from its own decoded-frame progress; nothing upstream can be trusted
 to report a frozen stream.
 
+## Pan/tilt
+
+Arrow keys pan and tilt a fullscreened camera whose model reports as
+pan-capable (`HL_PAN3`, the Wyze Cam Pan v3 — the only model verified against
+real hardware). Fixed cameras (`WYZE_CAKP2JFUS` and other non-pan models)
+ignore the keys entirely: no movement, no dialog, no log noise.
+
+`/api/wall` exposes this per camera as `pannable: true|false`; the PTZ
+endpoint returns `501` for a known camera that isn't pannable, and `404` for
+a camera id it doesn't recognize (including a disabled one).
+
 ## First connect is slow
 
 TUTK P2P discovery routinely exceeds 25 s on a cold start, and go2rtc answers

@@ -16,6 +16,7 @@ struct WallCamera: Codable, Equatable, Sendable {
     var site: String?
     var cloudDependent: Bool?
     var rtspPath: String?
+    var pannable: Bool?
 
     var rtspURL: URL {
         if let path = rtspPath, let url = URL(string: path) { return url }
@@ -37,11 +38,14 @@ struct WallState {
     var ready: Bool
 }
 
-/// Reads wall configuration from the config service.
+/// Reads wall configuration from the config service, and sends camera
+/// commands to it.
 ///
-/// The wall is a renderer, not a config owner: it never writes. Everything
-/// editable lives behind the dashboard, so a crash-looping wall can always be
-/// fixed from elsewhere (docs/AMENDMENT-01-setup-dashboard.md).
+/// The wall is a renderer, not a config owner: it never writes configuration.
+/// Everything editable lives behind the dashboard, so a crash-looping wall can
+/// always be fixed from elsewhere (docs/AMENDMENT-01-setup-dashboard.md).
+/// Pan/tilt is a command, not state — it changes where a camera points, never
+/// what the appliance believes.
 struct WallConfigClient {
     var baseURL = URL(string: "http://127.0.0.1:5081")!
 
@@ -60,6 +64,28 @@ struct WallConfigClient {
             displayID: decoded.displayId,
             ready: decoded.ready
         )
+    }
+
+    /// Nudges a camera. Fire-and-forget by design: the wall is unattended, so
+    /// a failed pan is logged and dropped rather than shown. Never blocks the
+    /// render loop and never changes what is drawn.
+    func ptz(cameraID: String, dir: String) async {
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/cameras/\(cameraID)/ptz"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{\"dir\":\"\(dir)\"}".utf8)
+        req.timeoutInterval = 3
+
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse,
+               http.statusCode != 204 && http.statusCode != 409 {
+                // 409 is an expected drop (rate limit), not worth logging.
+                NSLog("ptz \(cameraID) \(dir): HTTP \(http.statusCode)")
+            }
+        } catch {
+            NSLog("ptz \(cameraID) \(dir): \(error.localizedDescription)")
+        }
     }
 }
 
